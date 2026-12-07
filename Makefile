@@ -10,4 +10,5 @@ check:
 	@test ! -f Cargo.toml || cargo test --workspace --locked
 	@test ! -f Cargo.toml || { t=$$(cargo tree -p rastro-core -e normal --prefix none --locked) && ! printf '%s\n' "$$t" | grep -Eq '^($(FORBIDDEN_CORE_DEPS)) '; }
 	@for d in verify scripts; do test ! -d $$d || python3 -m compileall -q $$d || exit 1; done
+	@test ! -d verify || python3 -m unittest discover -s verify -p 'test_*.py' -q || [ $$? -eq 5 ]
 	@echo "check: ok"
