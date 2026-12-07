@@ -1,0 +1,13 @@
+# Single check entry point: format, types (clippy), tests and crate boundaries.
+# Rust steps are skipped until the Cargo workspace exists.
+.PHONY: check
+
+FORBIDDEN_CORE_DEPS := tokio|rdkafka|rdkafka-sys|clickhouse|axum|hyper|reqwest|prometheus-client
+
+check:
+	@test ! -f Cargo.toml || cargo fmt --all --check
+	@test ! -f Cargo.toml || cargo clippy --workspace --all-targets --locked -- -D warnings
+	@test ! -f Cargo.toml || cargo test --workspace --locked
+	@test ! -f Cargo.toml || { t=$$(cargo tree -p rastro-core -e normal --prefix none --locked) && ! printf '%s\n' "$$t" | grep -Eq '^($(FORBIDDEN_CORE_DEPS)) '; }
+	@for d in verify scripts; do test ! -d $$d || python3 -m compileall -q $$d || exit 1; done
+	@echo "check: ok"

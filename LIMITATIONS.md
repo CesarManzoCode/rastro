@@ -1,0 +1,22 @@
+# Límites de rastro
+
+Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite estos límites.
+
+## Alcance
+
+- Solo source maps y mapeos de ofuscación de R8. No hay símbolos nativos (DWARF, dSYM, PDB, minidumps) ni mapas de Hermes.
+- La app JVM se ofusca con R8 en modo classfile y corre en la JVM local, no en Android ni en un emulador. Las pilas de ART pueden diferir en marcos sintéticos.
+- No hay interfaz de usuario, multi-tenencia, fusión manual de issues ni despliegue en nube. ClickHouse es solo destino de escritura.
+- Una sola máquina: las cifras de rendimiento no dicen nada sobre escalar a varios nodos ni sobre réplicas de Kafka o ClickHouse.
+
+## Medición
+
+- La verdad de simbolización sale de apps de ejemplo propias. Una app real puede usar construcciones o configuraciones de minificador que estas apps no cubren.
+- La exactitud de JavaScript depende también de la granularidad de los mapas que emite cada minificador y de las funciones que el minificador pone en línea. REF-JS separa esas diferencias de los errores de rastro.
+- El corpus de agrupación es generado desde esas apps; no se usaron datasets públicos porque sus licencias no se pudieron verificar. Un buen BCubed sobre este corpus no implica lo mismo sobre excepciones de producción.
+- La huella generada no usa números de línea: dos lanzamientos con el mismo tipo y mensaje dentro del mismo método Java, con la misma clase y sin línea de contexto que los distinga, caen en el mismo issue.
+- Los valores por defecto de la detección de picos de PostHog no son públicos; los de rastro son propios.
+- Las verificaciones que usan Kafka, ClickHouse, Prometheus y Grafana hablan con contenedores por 127.0.0.1, así que no corren dentro de un namespace de red aislado. Solo la verificación sin servicios corre sin red.
+- Las alertas de un lote reprocesado tras un `kill -9` pueden registrarse dos veces; la garantía de exactamente una vez cubre solo las filas de eventos.
+
+Los resultados negativos de las mediciones se agregan aquí al publicarlas.
