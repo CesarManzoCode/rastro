@@ -34,6 +34,31 @@ pub fn line(text: &str, index: usize) -> Option<&str> {
     }
 }
 
+/// Byte ranges of every line of `text`, without terminators, split like [`line`].
+pub fn line_spans(text: &str) -> Vec<(usize, usize)> {
+    let mut spans = Vec::new();
+    let mut start = 0;
+    let mut chars = text.char_indices().peekable();
+    while let Some((at, ch)) = chars.next() {
+        let terminator_len = match ch {
+            '\n' | '\u{2028}' | '\u{2029}' => ch.len_utf8(),
+            '\r' => {
+                if matches!(chars.peek(), Some((_, '\n'))) {
+                    chars.next();
+                    2
+                } else {
+                    1
+                }
+            }
+            _ => continue,
+        };
+        spans.push((start, at));
+        start = at + terminator_len;
+    }
+    spans.push((start, text.len()));
+    spans
+}
+
 /// Length of `line` in UTF-16 code units.
 pub fn utf16_len(line: &str) -> usize {
     line.chars().map(char::len_utf16).sum()
@@ -136,5 +161,20 @@ mod tests {
         );
         assert_eq!(line("x\n", 1), Some(""));
         assert_eq!(line("", 0), Some(""));
+    }
+
+    #[test]
+    fn line_spans_agree_with_line() {
+        for text in ["a\r\nb\rc\nd\u{2028}e\u{2029}f", "x\n", "", "🔥\n\n"] {
+            let spans = line_spans(text);
+            for (index, &(start, end)) in spans.iter().enumerate() {
+                assert_eq!(
+                    line(text, index),
+                    Some(&text[start..end]),
+                    "{text:?} {index}"
+                );
+            }
+            assert_eq!(line(text, spans.len()), None, "{text:?}");
+        }
     }
 }

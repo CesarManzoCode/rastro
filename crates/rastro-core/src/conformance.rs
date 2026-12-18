@@ -475,12 +475,7 @@ mod tests {
 
     #[test]
     fn every_kind_of_test_passes_on_a_conforming_decoder() {
-        let outcome = run(
-            SUITE.as_bytes(),
-            &suite_resources(),
-            &Exclusions::default(),
-        )
-        .unwrap();
+        let outcome = run(SUITE.as_bytes(), &suite_resources(), &Exclusions::default()).unwrap();
         assert_eq!(
             verdicts(&outcome),
             [
@@ -534,15 +529,14 @@ mod tests {
     #[test]
     fn mapping_mismatch_fails_the_valid_test() {
         let suite = SUITE.replace(r#""mappedName": "foo""#, r#""mappedName": "bar""#);
-        let outcome = run(
-            suite.as_bytes(),
-            &suite_resources(),
-            &Exclusions::default(),
-        )
-        .unwrap();
+        let outcome = run(suite.as_bytes(), &suite_resources(), &Exclusions::default()).unwrap();
         let basic = &outcome.results[0];
         assert!(!basic.pass);
-        assert!(basic.detail.starts_with("action 1: at 0:11"), "{}", basic.detail);
+        assert!(
+            basic.detail.starts_with("action 1: at 0:11"),
+            "{}",
+            basic.detail
+        );
         assert_eq!(outcome.summary_line(), "ECMA426 total=4 pass=3 fail=1");
     }
 
@@ -586,17 +580,16 @@ mod tests {
         let outcome = run(SUITE.as_bytes(), &files, &Exclusions::default()).unwrap();
         let transitive = &outcome.results[3];
         assert!(!transitive.pass);
-        assert!(transitive.detail.contains("mid.js.map"), "{}", transitive.detail);
+        assert!(
+            transitive.detail.contains("mid.js.map"),
+            "{}",
+            transitive.detail
+        );
     }
 
     #[test]
     fn report_has_the_contract_fields() {
-        let outcome = run(
-            SUITE.as_bytes(),
-            &suite_resources(),
-            &Exclusions::default(),
-        )
-        .unwrap();
+        let outcome = run(SUITE.as_bytes(), &suite_resources(), &Exclusions::default()).unwrap();
         let report = outcome.report("2026-12-18T00:00:00Z");
         assert_eq!(report["lines"], json!(["ECMA426 total=4 pass=4 fail=0"]));
         assert_eq!(report["exit_code"], 0);
