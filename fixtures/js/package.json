@@ -1,0 +1,12 @@
+{
+  "name": "rastro-js-fixtures",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Sample apps and pinned minifiers used to build rastro's JavaScript symbolication ground truth",
+  "license": "MIT",
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "source-map": "0.8.0",
+    "terser": "5.51.4"
+  }
+}
