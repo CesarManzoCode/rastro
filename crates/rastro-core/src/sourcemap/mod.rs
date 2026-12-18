@@ -7,7 +7,8 @@
 //! conformance runner treats any of them as an invalid map, symbolication uses the map anyway).
 //!
 //! Sources are not URL-resolved against a base URL: a source is `sourceRoot` (with a trailing `/`
-//! added if missing) followed by the `sources` entry, as a string.
+//! added if missing; an empty `sourceRoot` adds nothing) followed by the `sources` entry, as a
+//! string.
 
 mod mappings;
 pub mod text;
@@ -89,7 +90,7 @@ pub enum OptionalErrorKind {
     OffsetColumnInvalid,
     #[error("section starts before the previous section")]
     SectionsUnordered,
-    #[error("section starts before the last mapping of the previous section")]
+    #[error("section starts at or before the last mapping of the previous section")]
     SectionsOverlap,
     #[error("section map is itself an index map")]
     NestedIndexMap,
@@ -323,7 +324,9 @@ fn decode_index(
         if previous_offset.is_some_and(|previous| offset < previous) {
             sink.push(OptionalErrorKind::SectionsUnordered);
         }
-        if previous_last.is_some_and(|previous| offset < previous) {
+        // A section starting at the previous section's last mapping would give that generated
+        // position two mappings: tc39/source-map-tests marks it invalid (`indexMapInvalidOverlap`).
+        if previous_last.is_some_and(|previous| offset <= previous) {
             sink.push(OptionalErrorKind::SectionsOverlap);
         }
         let Some(Value::Object(mut section_map)) = section.remove("map") else {
@@ -483,7 +486,9 @@ fn decode_sources(
     contents: Vec<Option<String>>,
     ignored: &[bool],
 ) -> Vec<Source> {
-    let prefix = source_root.map(|root| {
+    // An empty `sourceRoot` adds no prefix: tc39/source-map-tests expects `sourceRoot: ""` to
+    // leave the sources as written (`transitiveMapping`), not to turn them into `/<source>`.
+    let prefix = source_root.filter(|root| !root.is_empty()).map(|root| {
         if root.ends_with('/') {
             root
         } else {
@@ -572,10 +577,10 @@ impl SourceMap {
         }
         self.sources.extend(part.sources);
         self.names.extend(part.names);
-        if let Some(previous) = self.sections.last() {
-            if offset < previous.offset {
-                self.sections_sorted = false;
-            }
+        if let Some(previous) = self.sections.last()
+            && offset < previous.offset
+        {
+            self.sections_sorted = false;
         }
         self.sections.push(Section {
             offset,
@@ -989,8 +994,8 @@ mod tests {
             url(r#""https://example.com/app/""#),
             Some("https://example.com/app/a.js".to_owned())
         );
-        // The draft appends `/` to any non-null root, the empty one included.
-        assert_eq!(url(r#""""#), Some("/a.js".to_owned()));
+        // An empty root adds nothing, as tc39/source-map-tests expects (`transitiveMapping`).
+        assert_eq!(url(r#""""#), Some("a.js".to_owned()));
 
         let no_root = decode_str(r#"{"version":3,"sources":["a.js"],"mappings":""}"#);
         assert_eq!(no_root.map.sources()[0].url.as_deref(), Some("a.js"));
@@ -1147,6 +1152,15 @@ mod tests {
             ]}"#,
         );
         assert_eq!(kinds(&overlap), vec![OptionalErrorKind::SectionsOverlap]);
+
+        // tc39/source-map-tests `indexMapInvalidOverlap`: both sections map (0, 0).
+        let same_start = decode_str(
+            r#"{"version":3,"sections":[
+                {"offset":{"line":0,"column":0},"map":{"version":3,"sources":["a.js"],"mappings":"AAAA"}},
+                {"offset":{"line":0,"column":0},"map":{"version":3,"sources":["b.js"],"mappings":"AAAA"}}
+            ]}"#,
+        );
+        assert_eq!(kinds(&same_start), vec![OptionalErrorKind::SectionsOverlap]);
 
         let unordered = decode_str(
             r#"{"version":3,"sections":[

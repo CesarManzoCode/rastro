@@ -4,6 +4,7 @@
 //! `unsupported_platform`.
 
 pub mod js;
+mod scope;
 pub mod store;
 
 use std::collections::HashMap;
@@ -422,6 +423,48 @@ mod tests {
         assert!(frame.resolved);
         // Name of the mapping at the frame position.
         assert_eq!(frame.resolved_name.as_deref(), Some("push"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `run` keeps its name in the minified code, so its mapping (9→0 0:9) has no name;
+    /// `q` (23→0 1:9) is the renamed callee `quote`.
+    const KEPT_MAP: &str = r#"{"version":3,"sources":["src/a.js"],
+        "sourcesContent":["function run(e) {\n  return quote(e);\n}\n"],
+        "names":["quote"],"mappings":"SAAS,OACP,OAAOA"}"#;
+    const KEPT_MINIFIED: &str = "function run(e){return q(e)}";
+
+    #[test]
+    fn kept_names_and_anonymous_functions() {
+        let dir = store_dir("kept");
+        put(&dir, CHUNK, KEPT_MAP, KEPT_MINIFIED);
+        // Column 24 is the call to `q`: the walk finds `run` as written, not the callee.
+        let e = symbolicated(&dir, &js_frame("Object.run", 24, Some(CHUNK)));
+        assert_eq!(frames(&e)[0].resolved_name.as_deref(), Some("run"));
+        // An `<anonymous>` frame takes the function around its original position in
+        // `sourcesContent`, not the callee named by the mapping at the frame.
+        let e = symbolicated(&dir, &js_frame("<anonymous>", 24, Some(CHUNK)));
+        let frame = &frames(&e)[0];
+        assert!(frame.resolved);
+        assert_eq!(frame.resolved_name.as_deref(), Some("run"));
+        assert_eq!((frame.line, frame.column), (Some(2), Some(10)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Terser names `pushChanges` and its parameter `store` both `s`. Segments: 9→0:9
+    /// pushChanges, 15→0:36 store, 18→1:2, 25→1:9 store, 34→1:22 device.
+    const SHADOW_MAP: &str = r#"{"version":3,"sources":["src/sync.js"],
+        "sourcesContent":["function pushChanges(device, queue, store) {\n  return store.update(device);\n}\n"],
+        "names":["pushChanges","store","device"],"mappings":"SAASA,MAA2BC,GAClC,OAAOA,SAAaC"}"#;
+    const SHADOW_MINIFIED: &str = "function s(e,t,s){return s.update(e)}";
+
+    #[test]
+    fn name_walk_skips_parameters_with_the_function_name() {
+        let dir = store_dir("shadow");
+        put(&dir, CHUNK, SHADOW_MAP, SHADOW_MINIFIED);
+        let e = symbolicated(&dir, &js_frame("s", 35, Some(CHUNK)));
+        let frame = &frames(&e)[0];
+        assert_eq!((frame.line, frame.column), (Some(2), Some(23)));
+        assert_eq!(frame.resolved_name.as_deref(), Some("pushChanges"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

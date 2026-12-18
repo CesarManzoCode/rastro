@@ -6,6 +6,9 @@ version under `fixtures/js/apps/`:
 - `build/js/<app>/<version>/esbuild/bundle.js`: esbuild bundles and minifies the app.
 - `build/js/<app>/<version>/terser/bundle.js`: an unminified esbuild bundle minified by terser,
   which composes esbuild's map as its input map.
+- Each build copies the app's `src/` next to its bundle and bundles that copy, so the maps list
+  `src/<file>.js` as a real project's build does, the same in every version (the fixture path
+  `<app>/<version>/` would make every version a different source for grouping).
 - Each bundle and its map are copied to the symbol store as `build/symbols/js/<id>.min.js` and
   `<id>.map`, with `<id>` = `<app>-<version>-<minifier>` (§4.1).
 
@@ -211,13 +214,13 @@ def run(cmd, cwd):
 
 def build_esbuild(layout, app, version):
     out = layout.out_dir(app, version, "esbuild")
-    run([layout.tool("esbuild"), layout.entry(app, version), "--bundle", "--minify", "--sourcemap",
+    run([layout.tool("esbuild"), STAGED_ENTRY, "--bundle", "--minify", "--sourcemap",
          "--platform=node", "--format=cjs", "--charset=utf8", "--outfile=bundle.js"], cwd=out)
 
 
 def build_terser(layout, app, version):
     out = layout.out_dir(app, version, "terser")
-    run([layout.tool("esbuild"), layout.entry(app, version), "--bundle", "--sourcemap",
+    run([layout.tool("esbuild"), STAGED_ENTRY, "--bundle", "--sourcemap",
          "--platform=node", "--format=cjs", "--charset=utf8", "--outfile=unminified.js"], cwd=out)
     run([layout.tool("terser"), "unminified.js", "-c", "-m",
          "--source-map", "content='unminified.js.map',includeSources,url='bundle.js.map'",
@@ -225,6 +228,9 @@ def build_terser(layout, app, version):
 
 
 BUILDERS = {"esbuild": build_esbuild, "terser": build_terser}
+
+# Entry of the copy of `src/` that each build bundles, relative to its output directory.
+STAGED_ENTRY = os.path.join("src", "index.js")
 
 
 def capture(layout, node, module, case, param):
@@ -259,6 +265,7 @@ def build(root=ROOT, jobs=None):
                 out = layout.out_dir(app, version, minifier)
                 shutil.rmtree(out, ignore_errors=True)
                 os.makedirs(out)
+                shutil.copytree(layout.src_dir(app, version), os.path.join(out, "src"))
                 BUILDERS[minifier](layout, app, version)
                 sid = symbol_id(app, version, minifier)
                 shutil.copyfile(os.path.join(out, "bundle.js.map"), os.path.join(layout.symbols_js, f"{sid}.map"))

@@ -7,8 +7,10 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - Solo source maps y mapeos de ofuscación de R8. No hay símbolos nativos (DWARF, dSYM, PDB, minidumps) ni mapas de Hermes.
 - La app JVM se ofusca con R8 en modo classfile y corre en la JVM local, no en Android ni en un emulador. Las pilas de ART pueden diferir en marcos sintéticos.
 - No hay interfaz de usuario, multi-tenencia, fusión manual de issues ni despliegue en nube. ClickHouse es solo destino de escritura.
-- Las fuentes de un source map no se resuelven como URL contra la ubicación del mapa: la ruta es `sourceRoot` (con `/` agregada si falta) seguida de la entrada de `sources`, sin normalizar `..` ni `./`. Un `sourceRoot` vacío produce rutas que empiezan con `/`, como manda el borrador.
+- Las fuentes de un source map no se resuelven como URL contra la ubicación del mapa: la ruta es `sourceRoot` (con `/` agregada si falta) seguida de la entrada de `sources`, sin normalizar `..` ni `./`. Un `sourceRoot` vacío no agrega prefijo.
 - El nombre de función original de JavaScript usa una aproximación de los caracteres de identificador de ECMAScript (alfanuméricos de Unicode, `$`, `_`, ZWNJ y ZWJ).
+- El nombre de función de un marco `<anonymous>` sale de un recorrido léxico del fuente original, no de un parser: una flecha sin llaves y sin `;` al final de su sentencia, un `/` después de `}` o un `:` de un operador ternario antes de una función pueden dar la función equivocada. La coincidencia del recorrido hacia atrás que «nombra una función» mira solo el texto que sigue al identificador, así que una llamada (`s(…)`) también cuenta.
+- La app JVM solo produce clases sintetizadas por el desempaquetado de enums de R8: en modo classfile R8 no desazucara lambdas, así que los marcos de clases `$$ExternalSyntheticLambda` que se ven en Android no se ejercitan.
 - Los metadatos JSON de un mapeo de R8 se leen solo si caben en una línea de comentario, como los escribe R8; un objeto repartido en varias líneas, como algunos ejemplos de retrace.md, se ignora.
 - Una sola máquina: las cifras de rendimiento no dicen nada sobre escalar a varios nodos ni sobre réplicas de Kafka o ClickHouse.
 
