@@ -1,0 +1,678 @@
+[
+ {
+  "name": "new_issue_spike",
+  "start": 1800000000,
+  "counts": {
+   "a": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "b": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "fresh": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    31
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "fresh",
+    "bucket_start": 1800003600
+   }
+  ],
+  "why": "En b12 `fresh` no tiene historia (0 < 3 cubetas): su línea base es el promedio de las líneas base de `a` y `b` sobre b0..b11 = (10 + 10) / 2 = 10. 31 >= 20 y 31 > 3 × 10 = 30: pico. `a` y `b` tienen línea base 10 y nunca pasan de 10; en b0..b2 nadie tiene 3 cubetas de historia (respaldo 0) pero 10 < 20."
+ },
+ {
+  "name": "new_issue_at_fallback",
+  "start": 1800000000,
+  "counts": {
+   "a": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "b": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "fresh": [
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    30
+   ]
+  },
+  "expect": [],
+  "why": "Igual que new_issue_spike con 30 eventos: línea base de respaldo 10, 30 > 3 × 10 = 30 es falso: sin pico."
+ },
+ {
+  "name": "new_issue_empty_project",
+  "start": 1800000000,
+  "counts": {
+   "first": [
+    20
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "first",
+    "bucket_start": 1800000000
+   }
+  ],
+  "why": "Primer issue del proyecto en b0: no hay otros issues con historia, la línea base es 0. 20 >= 20 y 20 > 3 × 0: pico."
+ },
+ {
+  "name": "ramp_fast",
+  "start": 1800000000,
+  "counts": {
+   "bg": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "ramp": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    20,
+    40,
+    80,
+    160
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "ramp",
+    "bucket_start": 1800003900
+   }
+  ],
+  "why": "b12: línea base de `ramp` sobre b0..b11 = 10, 20 > 30 es falso. b13: línea base sobre b1..b12 = (11 × 10 + 20) / 12 = 10.833, 40 >= 20 y 40 > 32.5: pico. b14 y b15 están en silencio hasta b13 + 60 min = b25. `bg` es constante en 10."
+ },
+ {
+  "name": "ramp_slow",
+  "start": 1800000000,
+  "counts": {
+   "bg": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "ramp": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20,
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34
+   ]
+  },
+  "expect": [],
+  "why": "`ramp` sube de a 1 por cubeta desde b12 (b_k = k - 1). Para 12 <= k < 24 la línea base es >= 10 (umbral >= 30) y la cuenta es <= 22. Para k >= 24 la línea base es el promedio de k-13..k-2 = k - 7.5 y k - 1 > 3 × (k - 7.5) exige k < 10.75: nunca hay pico."
+ },
+ {
+  "name": "below_min_threshold",
+  "start": 1800000000,
+  "counts": {
+   "a": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "b": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "low": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    19
+   ]
+  },
+  "expect": [],
+  "why": "b12: línea base de `low` sobre b0..b11 = 1, 19 > 3 × 1 pero 19 < min_threshold 20: sin pico."
+ },
+ {
+  "name": "below_min_boundary",
+  "start": 1800000000,
+  "counts": {
+   "a": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "b": [
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2,
+    2
+   ],
+   "low": [
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    19,
+    20
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "low",
+    "bucket_start": 1800003900
+   }
+  ],
+  "why": "b12 como below_min_threshold (19 < 20). b13: línea base sobre b1..b12 = (11 × 1 + 19) / 12 = 2.5, 20 >= 20 y 20 > 7.5: pico."
+ },
+ {
+  "name": "no_data_gap_excluded",
+  "events": [
+   {
+    "ts": 1800000000000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000037500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000075000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000112500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000150000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000187500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000225000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000262500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000300000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000337500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000375000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000412500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000450000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000487500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000525000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000562500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000600000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000637500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000675000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000712500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000750000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000787500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000825000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800000862500,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003300000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003313636,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003327272,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003340909,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003354545,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003368181,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003381818,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003395454,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003409090,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003422727,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003436363,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003450000,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003463636,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003477272,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003490909,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003504545,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003518181,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003531818,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003545454,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003559090,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003572727,
+    "issue_id": "gap"
+   },
+   {
+    "ts": 1800003586363,
+    "issue_id": "gap"
+   }
+  ],
+  "expect": [],
+  "why": "`gap` tiene 8 eventos en b0, b1 y b2; b3..b10 no tienen ningún evento del proyecto y se excluyen. b11: línea base sobre b0..b2 = 8 (3 cubetas de historia), 22 > 3 × 8 = 24 es falso: sin pico. Si las cubetas vacías contaran como 0 la línea base sería 24 / 11 = 2.18 y habría pico."
+ },
+ {
+  "name": "no_data_zero_with_project_events",
+  "start": 1800000000,
+  "counts": {
+   "gap": [
+    8,
+    8,
+    8,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    0,
+    22
+   ],
+   "other": [
+    0,
+    0,
+    0,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1,
+    1
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "gap",
+    "bucket_start": 1800003300
+   }
+  ],
+  "why": "Como no_data_gap_excluded pero `other` tiene 1 evento en b3..b10: esas cubetas cuentan como 0 para `gap`. b11: línea base sobre b0..b10 = 24 / 11 = 2.18, 22 >= 20 y 22 > 6.55: pico. `other` nunca llega a 20."
+ },
+ {
+  "name": "snooze_blocks_then_rearms",
+  "start": 1800000000,
+  "counts": {
+   "bg": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10
+   ],
+   "loud": [
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    50,
+    50,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    10,
+    100,
+    200
+   ]
+  },
+  "expect": [
+   {
+    "issue_id": "loud",
+    "bucket_start": 1800003600
+   },
+   {
+    "issue_id": "loud",
+    "bucket_start": 1800007200
+   }
+  ],
+  "why": "b12: línea base 10, 50 > 30: pico; silencio hasta b12 + 60 min = b24. b13: línea base (11 × 10 + 50) / 12 = 13.33, 50 > 40 pero en silencio. b23: línea base sobre b11..b22 = (10 + 50 + 50 + 9 × 10) / 12 = 16.67, 100 > 50 pero en silencio (b23 < b24). b24: línea base sobre b12..b23 = (50 + 50 + 90 + 100) / 12 = 24.17, 200 > 72.5 y b24 ya no está en silencio: pico."
+ }
+]
