@@ -1,0 +1,4 @@
+<!-- Server limits for the rastro container (contract §8): 4 GiB of server memory. -->
+<clickhouse>
+    <max_server_memory_usage>4294967296</max_server_memory_usage>
+</clickhouse>
