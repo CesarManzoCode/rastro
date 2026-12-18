@@ -1,0 +1,34 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000005",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "ledger-2",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "java.lang.ArithmeticException",
+        "value": "/ by zero",
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "java",
+              "module": "java.lang.Thread",
+              "function": "run",
+              "filename": "Thread.java",
+              "lineno": 840,
+              "in_app": false
+            },
+            {
+              "platform": "java",
+              "module": "a.a",
+              "function": "c",
+              "filename": "r8-map-id-7c3d9e2fa1b04e58",
+              "lineno": 7
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

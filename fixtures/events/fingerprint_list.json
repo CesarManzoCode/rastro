@@ -1,0 +1,22 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000007",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "user-7",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "PaymentError",
+        "value": "card declined",
+        "mechanism": {
+          "handled": true
+        }
+      }
+    ],
+    "$exception_fingerprint": [
+      "payments",
+      "stripe",
+      "declined"
+    ]
+  }
+}

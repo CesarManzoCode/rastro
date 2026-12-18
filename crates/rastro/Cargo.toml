@@ -1,0 +1,11 @@
+[package]
+name = "rastro"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+rastro-core.workspace = true
+anyhow.workspace = true
+clap.workspace = true

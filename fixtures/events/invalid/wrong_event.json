@@ -1,0 +1,13 @@
+{
+  "event": "$pageview",
+  "uuid": "0193a1b0-0000-4000-8000-000000000021",
+  "distinct_id": "user-1",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "Error",
+        "value": "not an exception event"
+      }
+    ]
+  }
+}

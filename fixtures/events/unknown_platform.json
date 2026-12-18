@@ -1,0 +1,33 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-00000000000a",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "py-1",
+  "token": "phc_fixture",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "KeyError",
+        "value": "'attempt'",
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "python",
+              "filename": "jobs.py",
+              "abs_path": "/srv/app/jobs.py",
+              "function": "retry",
+              "lineno": 31,
+              "vars": {
+                "attempt": 3
+              },
+              "pre_context": [
+                "def retry(job):"
+              ]
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

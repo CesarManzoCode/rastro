@@ -1,0 +1,28 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000006",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "user-6",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "TimeoutError",
+        "value": "checkout took 30001 ms",
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "web:javascript",
+              "filename": "https://shop.example/assets/main-3f2a9c1d.js",
+              "function": "c",
+              "lineno": 1,
+              "colno": 4410
+            }
+          ]
+        }
+      }
+    ],
+    "$exception_fingerprint": "checkout-timeout",
+    "$exception_level": "error"
+  }
+}

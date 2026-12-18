@@ -1,0 +1,56 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000003",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "user-3",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "Error",
+        "value": "failed to render note 42",
+        "mechanism": {
+          "handled": true,
+          "type": "generic",
+          "exception_id": 0
+        },
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "web:javascript",
+              "filename": "https://notes.example/assets/index-8d1e0b7c.js",
+              "function": "o",
+              "lineno": 1,
+              "colno": 5021,
+              "chunkId": "8d1e0b7c-2f3a-4b5c-8d6e-7f8091a2b3c4"
+            }
+          ]
+        }
+      },
+      {
+        "type": "RangeError",
+        "value": "Invalid array length",
+        "mechanism": {
+          "handled": true,
+          "type": "chained",
+          "source": "cause",
+          "exception_id": 1,
+          "parent_id": 0
+        },
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "web:javascript",
+              "filename": "https://notes.example/assets/index-8d1e0b7c.js",
+              "function": "a",
+              "lineno": 1,
+              "colno": 733,
+              "chunkId": "8d1e0b7c-2f3a-4b5c-8d6e-7f8091a2b3c4"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
