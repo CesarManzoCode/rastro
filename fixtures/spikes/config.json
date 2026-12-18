@@ -1,0 +1,12 @@
+{
+  "bucket_seconds": 300,
+  "baseline_buckets": 12,
+  "min_history_buckets": 3,
+  "multiplier": 3.0,
+  "min_threshold": 20,
+  "snooze_minutes": 60,
+  "alerts": {
+    "window_seconds": 300,
+    "max_notifications_per_window": 10
+  }
+}
