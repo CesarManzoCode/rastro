@@ -4,6 +4,10 @@
 //! Parsed symbol sets live in a synchronous `moka` cache weighed by their estimated size in
 //! bytes; absent sets are remembered for [`MISSING_TTL`] in a separate negative cache. A capacity
 //! of 0 disables both, so every query reads and parses from disk.
+//!
+//! A JVM symbol set is an R8 mapping parsed by [`crate::r8`]; the warnings of a mapping (a
+//! version newer than the supported one) go to the sink given with [`SymbolStore::with_warnings`]
+//! each time it is read from disk.
 
 use std::io;
 use std::path::{Path, PathBuf};
@@ -14,6 +18,7 @@ use std::time::Duration;
 use moka::sync::Cache;
 use sha2::{Digest, Sha256};
 
+use crate::r8::{self, R8Error, R8Mapping};
 use crate::sourcemap::{self, SourceMap, SourceMapError, text};
 
 /// Default capacity of the symbol cache: 1 GiB.
@@ -36,7 +41,7 @@ const FILENAME_ID_LEN: usize = 32;
 pub enum SymbolKind {
     /// `js/<id>.map` and `js/<id>.min.js`.
     Js,
-    /// `jvm/<id>.txt`, the R8 mapping (loaded from k1-07 on).
+    /// `jvm/<id>.txt`, the R8 mapping.
     Jvm,
 }
 
@@ -153,12 +158,14 @@ impl JsSymbols {
 #[derive(Debug)]
 pub enum SymbolSet {
     Js(JsSymbols),
+    Jvm(R8Mapping),
 }
 
 impl SymbolSet {
     pub fn approx_bytes(&self) -> usize {
         match self {
             SymbolSet::Js(js) => js.approx_bytes(),
+            SymbolSet::Jvm(mapping) => mapping.approx_bytes(),
         }
     }
 }
@@ -172,9 +179,9 @@ pub enum CorruptSymbolSet {
         error: SourceMapError,
     },
     #[error("{path}: {error}")]
+    R8 { path: PathBuf, error: R8Error },
+    #[error("{path}: {error}")]
     Io { path: PathBuf, error: String },
-    #[error("{path}: symbol kind not supported yet")]
-    Unsupported { path: PathBuf },
 }
 
 enum LoadError {
@@ -195,6 +202,9 @@ pub struct CacheStats {
     pub entries: u64,
 }
 
+/// Receives the path and each warning of a symbol set read from disk.
+pub type WarningSink = Arc<dyn Fn(&Path, &str) + Send + Sync>;
+
 /// The symbol store: a directory on disk behind a bounded cache. Safe to share across threads.
 pub struct SymbolStore {
     root: PathBuf,
@@ -202,6 +212,7 @@ pub struct SymbolStore {
     missing: Option<Cache<SymbolKey, ()>>,
     hits: AtomicU64,
     misses: AtomicU64,
+    on_warning: Option<WarningSink>,
 }
 
 impl SymbolStore {
@@ -228,7 +239,14 @@ impl SymbolStore {
             missing,
             hits: AtomicU64::new(0),
             misses: AtomicU64::new(0),
+            on_warning: None,
         }
+    }
+
+    /// The same store, calling `sink` with the warnings of every symbol set it reads from disk.
+    pub fn with_warnings(mut self, sink: impl Fn(&Path, &str) + Send + Sync + 'static) -> Self {
+        self.on_warning = Some(Arc::new(sink));
+        self
     }
 
     pub fn root(&self) -> &Path {
@@ -271,6 +289,11 @@ impl SymbolStore {
     /// The JS symbol set with store id `id`.
     pub fn js(&self, id: &str) -> Result<Option<Arc<SymbolSet>>, CorruptSymbolSet> {
         self.get(&SymbolKey::js(id))
+    }
+
+    /// The R8 mapping with id `map_id`.
+    pub fn jvm(&self, map_id: &str) -> Result<Option<Arc<SymbolSet>>, CorruptSymbolSet> {
+        self.get(&SymbolKey::jvm(map_id))
     }
 
     /// Current counters and size. Applies pending cache maintenance first, so `bytes` and
@@ -318,7 +341,20 @@ impl SymbolStore {
                     minified,
                 }))
             }
-            SymbolKind::Jvm => Err(LoadError::Corrupt(CorruptSymbolSet::Unsupported { path })),
+            SymbolKind::Jvm => {
+                let mapping = r8::parse(&bytes).map_err(|error| {
+                    LoadError::Corrupt(CorruptSymbolSet::R8 {
+                        path: path.clone(),
+                        error,
+                    })
+                })?;
+                if let Some(sink) = &self.on_warning {
+                    for warning in &mapping.warnings {
+                        sink(path.as_path(), warning.as_str());
+                    }
+                }
+                Ok(SymbolSet::Jvm(mapping))
+            }
         }
     }
 }
