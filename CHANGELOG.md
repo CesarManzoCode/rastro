@@ -27,3 +27,11 @@ Formato: una sección por versión; cambios y decisiones en términos del produc
 - Utilidades de texto: líneas por terminadores de ECMAScript y columnas en unidades UTF-16.
 - Decisión de diseño: un mapa indexado con campo `mappings` y un índice de `ignoreList` fuera del rango de `sources` se reportan como errores opcionales; el algoritmo del borrador no los menciona, pero tc39/source-map-tests los marca inválidos.
 - Decisión de diseño: una sección que es a su vez un mapa indexado se reporta como error opcional y se omite, igual que una sección cuyo mapa no se puede decodificar.
+
+### Conformidad ECMA-426 y descargas fijadas
+
+- `scripts/fetch.py` (`make fetch`), idempotente: clona tc39/source-map-tests en `.cache/source-map-tests` en el commit fijado, descarga el jar de R8 9.5.34 a `.cache/tools/` verificando su sha256 (con reintentos) y corre `npm ci --ignore-scripts` en `fixtures/js/` cuando existe su `package-lock.json`. Un fallo de descarga, de checkout o de suma sale con código 1 y un mensaje en stderr.
+- `rastro ecma426 --suite DIR --exclusions FILE --report FILE`: el runner vive en `rastro-core` (`conformance`); imprime la línea `ECMA426`, escribe el reporte de §9 y sale 0 solo si cada falla está excluida con motivo no vacío.
+- `fixtures/ecma426/exclusions.json` vacío.
+- Decisión de diseño: `originalSource` se compara como texto con la URL decodificada (prefijo de `sourceRoot` más la entrada de `sources`), sin resolver contra la ubicación del mapa, igual que el resto del decodificador.
+- Decisión de diseño: en `checkMappingTransitive` cada posición original alimenta la búsqueda en el siguiente mapa de `intermediateMaps`; fuente, línea, columna y nombre esperados se comparan con lo que da el último mapa, y si un paso no tiene posición original el resultado es nulo. Un mapa intermedio con cualquier error hace fallar la prueba.
