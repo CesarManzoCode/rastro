@@ -1,0 +1,14 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-00000000000b",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "ledger-3",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "LedgerError"
+      }
+    ],
+    "$issue_name": "Ledger rejects negative balance"
+  }
+}

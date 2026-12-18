@@ -1,0 +1,44 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000008",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "Error",
+        "value": "ECONNREFUSED 127.0.0.1:5432",
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "node:javascript",
+              "filename": "node:internal/process/task_queues",
+              "function": "process.processTicksAndRejections",
+              "lineno": 95,
+              "colno": 5,
+              "in_app": false
+            },
+            {
+              "platform": "node:javascript",
+              "filename": "/srv/worker/dist/index.js",
+              "function": "runQueue",
+              "lineno": 214,
+              "colno": 11
+            },
+            {
+              "platform": "node:javascript",
+              "filename": "/srv/worker/dist/index.js",
+              "function": "processJob",
+              "lineno": 187,
+              "colno": 23
+            }
+          ]
+        }
+      }
+    ],
+    "distinct_id": "worker-7",
+    "$rastro_run_id": "run-fixture",
+    "$rastro_seq": 7,
+    "$rastro_sent_at": 1764584130250
+  }
+}

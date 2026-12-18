@@ -1,0 +1,38 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000004",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "ledger-1",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "java.lang.IllegalStateException",
+        "value": "account 17 is closed",
+        "module": "java.lang",
+        "thread_id": 1,
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "java",
+              "module": "a.c",
+              "function": "b",
+              "filename": "SourceFile",
+              "lineno": 3,
+              "map_id": "4a1f0c9e2b",
+              "method_synthetic": true
+            },
+            {
+              "platform": "java",
+              "module": "a.b",
+              "function": "a",
+              "filename": "SourceFile",
+              "lineno": 12,
+              "map_id": "4a1f0c9e2b"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

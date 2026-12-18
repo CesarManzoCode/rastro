@@ -1,0 +1,42 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000001",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "user-1",
+  "api_key": "phc_fixture",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "TypeError",
+        "value": "Cannot read properties of undefined (reading 'id')",
+        "mechanism": {
+          "handled": false,
+          "synthetic": false,
+          "type": "onerror"
+        },
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "web:javascript",
+              "filename": "https://shop.example/assets/main-3f2a9c1d.js",
+              "function": "n",
+              "lineno": 1,
+              "colno": 912,
+              "chunk_id": "5c2e4f9a-7b1d-4e3a-9c0f-1a2b3c4d5e6f",
+              "in_app": true
+            },
+            {
+              "platform": "web:javascript",
+              "filename": "https://shop.example/assets/main-3f2a9c1d.js",
+              "function": "t",
+              "lineno": 1,
+              "colno": 1834,
+              "chunk_id": "5c2e4f9a-7b1d-4e3a-9c0f-1a2b3c4d5e6f"
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000022",
+  "distinct_id": "user-1",
+  "properties": {
+    "$exception_list": []
+  }
+}

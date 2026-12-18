@@ -1,0 +1,34 @@
+{
+  "event": "$exception",
+  "uuid": "0193a1b0-0000-4000-8000-000000000002",
+  "timestamp": "2026-12-01T10:15:30.250Z",
+  "distinct_id": "user-2",
+  "properties": {
+    "$exception_list": [
+      {
+        "type": "Error",
+        "value": "cart is empty",
+        "stacktrace": {
+          "type": "raw",
+          "frames": [
+            {
+              "platform": "javascript",
+              "filename": "https://notes.example/app.min.js",
+              "function": "r",
+              "lineno": 3,
+              "colno": 45
+            },
+            {
+              "platform": "javascript",
+              "filename": "https://cdn.example/vendor.min.js",
+              "function": "e",
+              "lineno": 1,
+              "colno": 220,
+              "in_app": false
+            }
+          ]
+        }
+      }
+    ]
+  }
+}
