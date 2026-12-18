@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use rastro_core::conformance;
 use rastro_core::event::{DeadReason, parse_event};
 use rastro_core::grouping::{Rules, group_event};
+use rastro_core::spikes::{Monitor, Output, SpikeConfig};
 use rastro_core::symbolication::{DEFAULT_CACHE_BYTES, SymbolStore, symbolicate_event};
 use serde_json::{Map, Value};
 
@@ -125,6 +126,7 @@ fn main() -> anyhow::Result<ExitCode> {
         } => ecma426(suite, exclusions, report),
         Command::Symbolicate { symbols } => symbolicate(symbols),
         Command::Group { symbols, rules } => group(symbols, rules),
+        Command::Spikes { config } => spikes(config),
         other => bail!("`rastro {}` is not implemented yet", other.name()),
     }
 }
@@ -221,6 +223,59 @@ fn group(symbols: &Path, rules: &Path) -> anyhow::Result<ExitCode> {
     }
     output.flush()?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs spike detection and alerting (§6) over JSONL `{"ts","issue_id"}` from stdin sorted by
+/// `ts` (Unix ms), writing the `spike`, `alert` and `notification` objects in time order. Buckets
+/// use the `ts` of the input (D21). A line that is not such an object, or a `ts` older than the
+/// previous one, fails the command.
+fn spikes(config: &Path) -> anyhow::Result<ExitCode> {
+    let config = SpikeConfig::load(config).context("loading spike configuration")?;
+    let mut monitor = Monitor::new(&config);
+    let stdin = io::stdin();
+    let mut output = BufWriter::new(io::stdout().lock());
+    let mut last_ts = i64::MIN;
+    for (index, line) in stdin.lock().lines().enumerate() {
+        let line = line.context("reading stdin")?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        let (ts, issue_id) = parse_spike_input(&line)
+            .with_context(|| format!("line {}: expected {{\"ts\",\"issue_id\"}}", index + 1))?;
+        if ts < last_ts {
+            bail!(
+                "line {}: ts {ts} is older than the previous {last_ts}; input must be sorted by ts",
+                index + 1
+            );
+        }
+        last_ts = ts;
+        write_outputs(&mut output, &monitor.observe(&issue_id, ts))?;
+    }
+    write_outputs(&mut output, &monitor.finish())?;
+    output.flush()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `ts` (integer Unix ms) and `issue_id` (string) of a `rastro spikes` input line.
+fn parse_spike_input(line: &str) -> anyhow::Result<(i64, String)> {
+    let value: Value = serde_json::from_str(line)?;
+    let ts = value
+        .get("ts")
+        .and_then(Value::as_i64)
+        .context("`ts` must be an integer of Unix milliseconds")?;
+    let issue_id = value
+        .get("issue_id")
+        .and_then(Value::as_str)
+        .context("`issue_id` must be a string")?;
+    Ok((ts, issue_id.to_owned()))
+}
+
+fn write_outputs(output: &mut impl Write, objects: &[Output]) -> anyhow::Result<()> {
+    for object in objects {
+        serde_json::to_writer(&mut *output, object)?;
+        output.write_all(b"\n")?;
+    }
+    Ok(())
 }
 
 /// The dead record of `rastro group`: the `uuid` of the input object as it came (`null` when
@@ -341,6 +396,18 @@ mod tests {
             raw,
             serde_json::json!({"uuid": null, "dead_reason": "invalid_json"})
         );
+    }
+
+    #[test]
+    fn spike_input_lines_need_ts_and_issue_id() {
+        assert_eq!(
+            parse_spike_input(r#"{"ts":1700000000000,"issue_id":"a"}"#).unwrap(),
+            (1_700_000_000_000, "a".to_owned())
+        );
+        assert!(parse_spike_input(r#"{"ts":"1","issue_id":"a"}"#).is_err());
+        assert!(parse_spike_input(r#"{"ts":1.5,"issue_id":"a"}"#).is_err());
+        assert!(parse_spike_input(r#"{"ts":1}"#).is_err());
+        assert!(parse_spike_input("not json").is_err());
     }
 
     #[test]

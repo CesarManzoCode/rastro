@@ -20,6 +20,7 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - La huella generada no usa números de línea: dos lanzamientos con el mismo tipo y mensaje dentro del mismo método Java, con la misma clase y sin línea de contexto que los distinga, caen en el mismo issue.
 - Los valores por defecto de la detección de picos de PostHog no son públicos; los de rastro son propios.
 - Las verificaciones que usan Kafka, ClickHouse, Prometheus y Grafana hablan con contenedores por 127.0.0.1, así que no corren dentro de un namespace de red aislado. Solo la verificación sin servicios corre sin red.
+- `Detector::restore` reproduce el detector solo si recibe los conteos desde el primer evento de cada issue; con conteos recortados, la historia y los silencios de los issues más viejos pueden diferir. El estado de las ventanas de alertas no se reconstruye: tras un reinicio, la ventana en curso vuelve a contar desde cero.
 - Las alertas de un lote reprocesado tras un `kill -9` pueden registrarse dos veces; la garantía de exactamente una vez cubre solo las filas de eventos.
 
 Los resultados negativos de las mediciones se agregan aquí al publicarlas.
