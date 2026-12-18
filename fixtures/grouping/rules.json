@@ -1,0 +1,20 @@
+{
+ "rules": [
+  {
+   "id": "fatal-level",
+   "filters": {
+    "exception_level": "fatal"
+   }
+  },
+  {
+   "id": "cart-handled-warning",
+   "filters": {
+    "exception_types": ["NotFoundError"],
+    "exception_values_regex": "^product SKU-\\d+ not found$",
+    "exception_sources_contains": "src/cart.js",
+    "exception_level": "warning",
+    "exception_handled": true
+   }
+  }
+ ]
+}
