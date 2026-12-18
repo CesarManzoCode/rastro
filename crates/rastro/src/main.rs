@@ -9,6 +9,7 @@ use anyhow::{Context, bail};
 use clap::{Parser, Subcommand};
 use rastro_core::conformance;
 use rastro_core::event::{DeadReason, parse_event};
+use rastro_core::grouping::{Rules, group_event};
 use rastro_core::symbolication::{DEFAULT_CACHE_BYTES, SymbolStore, symbolicate_event};
 use serde_json::{Map, Value};
 
@@ -123,6 +124,7 @@ fn main() -> anyhow::Result<ExitCode> {
             report,
         } => ecma426(suite, exclusions, report),
         Command::Symbolicate { symbols } => symbolicate(symbols),
+        Command::Group { symbols, rules } => group(symbols, rules),
         other => bail!("`rastro {}` is not implemented yet", other.name()),
     }
 }
@@ -175,6 +177,60 @@ fn symbolicate(symbols: &Path) -> anyhow::Result<ExitCode> {
     }
     output.flush()?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Symbolicates and groups JSONL events from stdin (§5), writing one record per non-blank input
+/// line, in order: `{"uuid","issue_id","fingerprint","fingerprint_source"}`, or
+/// `{"uuid","dead_reason"}` for invalid and dead events. A rules file that cannot be loaded
+/// fails the command before reading any event.
+fn group(symbols: &Path, rules: &Path) -> anyhow::Result<ExitCode> {
+    let rules = Rules::load(rules).context("loading grouping rules")?;
+    let store = SymbolStore::new(symbols, symbol_cache_bytes()?).with_warnings(|path, warning| {
+        eprintln!("group: {}: {warning}", path.display());
+    });
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut output = BufWriter::new(io::stdout().lock());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let payload = trim_line_end(&line);
+        if payload.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let record = match parse_event(payload) {
+            Err(invalid) => dead_group_record(payload, invalid.reason()),
+            Ok(mut event) => match symbolicate_event(&mut event, &store) {
+                Err(_) => dead_group_record(payload, DeadReason::CorruptSymbolSet),
+                Ok(()) => {
+                    let grouping = group_event(&event, &rules);
+                    serde_json::json!({
+                        "uuid": event.uuid.map(|uuid| uuid.to_string()),
+                        "issue_id": grouping.issue_id.to_string(),
+                        "fingerprint": grouping.fingerprint,
+                        "fingerprint_source": grouping.source.as_str(),
+                    })
+                }
+            },
+        };
+        serde_json::to_writer(&mut output, &record)?;
+        output.write_all(b"\n")?;
+    }
+    output.flush()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// The dead record of `rastro group`: the `uuid` of the input object as it came (`null` when
+/// absent or when the line is not a JSON object) and the reason.
+fn dead_group_record(payload: &[u8], reason: DeadReason) -> Value {
+    let uuid = match serde_json::from_slice::<Value>(payload) {
+        Ok(Value::Object(mut object)) => object.remove("uuid").unwrap_or(Value::Null),
+        _ => Value::Null,
+    };
+    serde_json::json!({"uuid": uuid, "dead_reason": reason.as_str()})
 }
 
 /// `RASTRO_SYMBOL_CACHE_BYTES`, or 1 GiB when unset.
@@ -267,6 +323,24 @@ mod tests {
         );
         let array = dead_record(b"[1]", DeadReason::InvalidSchema);
         assert_eq!(array["raw"], "[1]");
+    }
+
+    #[test]
+    fn dead_group_records_keep_the_uuid() {
+        let record = dead_group_record(
+            br#"{"event":"x","uuid":"0193a1b0-0000-4000-8000-000000000001"}"#,
+            DeadReason::InvalidSchema,
+        );
+        assert_eq!(
+            record,
+            serde_json::json!({"uuid": "0193a1b0-0000-4000-8000-000000000001",
+                               "dead_reason": "invalid_schema"})
+        );
+        let raw = dead_group_record(b"{not json", DeadReason::InvalidJson);
+        assert_eq!(
+            raw,
+            serde_json::json!({"uuid": null, "dead_reason": "invalid_json"})
+        );
     }
 
     #[test]
