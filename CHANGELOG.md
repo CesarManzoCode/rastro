@@ -18,3 +18,12 @@ Formato: una sección por versión; cambios y decisiones en términos del produc
 - Decisión de diseño: un campo documentado en el contrato con un tipo JSON distinto del esperado (por ejemplo `lineno` como texto en un marco JavaScript) vuelve el evento `invalid_schema`, igual que una excepción sin `type`.
 - CLI `rastro` con los seis subcomandos del contrato y sus banderas; todavía no implementados.
 - Eventos de ejemplo válidos e inválidos en `fixtures/events/`.
+
+### Decodificador de source maps
+
+- Módulo `sourcemap` propio en `rastro-core` según ECMA-426: VLQ base64 de 32 bits (cero negativo incluido), gramática de `mappings` con segmentos de 1, 4 o 5 campos, `sources` con `sourceRoot`, `sourcesContent`, `names`, `ignoreList` y `x_google_ignoreList`, y mapas indexados con `sections` y `offset`.
+- Dos niveles de error: los obligatorios del borrador dejan el mapa inutilizable; los opcionales se devuelven junto al mapa y quien llama decide.
+- Búsqueda de la última posición generada menor o igual (todas las posiciones originales en esa posición), recorrido hacia atrás de mappings para el nombre de función y peso estimado en bytes para la caché.
+- Utilidades de texto: líneas por terminadores de ECMAScript y columnas en unidades UTF-16.
+- Decisión de diseño: un mapa indexado con campo `mappings` y un índice de `ignoreList` fuera del rango de `sources` se reportan como errores opcionales; el algoritmo del borrador no los menciona, pero tc39/source-map-tests los marca inválidos.
+- Decisión de diseño: una sección que es a su vez un mapa indexado se reporta como error opcional y se omite, igual que una sección cuyo mapa no se puede decodificar.
