@@ -11,13 +11,28 @@ Qué hace el sistema y por qué está hecho así: [`vault/CONTRACT.md`](vault/CO
 | Fase | Contenido | Estado |
 | --- | --- | --- |
 | K0 | Fundación: contrato, investigación, decisiones cerradas | cerrada |
-| K1 | Motor sin servicios: entrada, ECMA-426, simbolización JS y JVM, agrupación, picos y alertas | pendiente |
+| K1 | Motor sin servicios: entrada, ECMA-426, simbolización JS y JVM, agrupación, picos y alertas | Cerrada |
 | K2 | Pipeline con Kafka, ClickHouse, HTTP, cola de muertos, métricas, Grafana, OpenTofu, rendimiento y resiliencia | pendiente |
 | K3 | Publicación de resultados medidos | pendiente |
 
 ## Resultados
 
-Todavía no hay mediciones. Esta tabla se regenera desde `reports/` con `python3 scripts/readme.py`.
+Medidos en K1 (motor sin servicios, offline), con reportes en `build/reports/`. El rendimiento y la resiliencia se miden en K2. La tabla de abajo se regenera desde `reports/` con `python3 scripts/readme.py`.
+
+| Medición | Resultado |
+| --- | --- |
+| ECMA-426 (tc39/source-map-tests) | 101 de 101 pruebas, 0 exclusiones |
+| SYMB-JS (shop y notes, v1 y v2, esbuild y terser) | 2340 de 2340 marcos, exactitud 1.0000 |
+| REF-JS (contra source-map de Mozilla) | 2450 posiciones iguales, 0 distintas, sin_explicar = 0 |
+| SYMB-JVM (ledger con R8) | 348 de 348 marcos, exactitud 1.0000 |
+| REF-JVM (contra R8 retrace) | 348 marcos iguales, 0 distintos, sin_explicar = 0 |
+| GROUPING (852 eventos, 57 grupos) | 57 issues; BCubed precisión 1.0000, recuerdo 1.0000 |
+| GROUPING-VERSIONES | 32 de 32 bugs en un solo issue |
+| GROUPING-SEPARACION | 7 pares, 0 fusionados |
+| PRIORIDAD | 7 de 7 casos correctos |
+| SPIKES | 45 inyectados, 45 detectados, 0 falsos |
+| SPIKES-CASOS | 10 de 10 correctos |
+| ALERTS (tormenta de 160 issues) | 160 disparadas = 9 emitidas + 151 suprimidas; máximo 10 notificaciones por ventana |
 
 <!-- rastro:results:start -->
 <!-- rastro:results:end -->

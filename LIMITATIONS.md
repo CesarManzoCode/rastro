@@ -24,5 +24,7 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - Las verificaciones que usan Kafka, ClickHouse, Prometheus y Grafana hablan con contenedores por 127.0.0.1, así que no corren dentro de un namespace de red aislado. Solo la verificación sin servicios corre sin red.
 - `Detector::restore` reproduce el detector solo si recibe los conteos desde el primer evento de cada issue; con conteos recortados, la historia y los silencios de los issues más viejos pueden diferir. El estado de las ventanas de alertas no se reconstruye: tras un reinicio, la ventana en curso vuelve a contar desde cero.
 - Las alertas de un lote reprocesado tras un `kill -9` pueden registrarse dos veces; la garantía de exactamente una vez cubre solo las filas de eventos.
+- La app JVM solo existe en `v1`: GROUPING-VERSIONES cubre únicamente bugs de JavaScript, y ni la agrupación ni el retrazado de marcos Java se midieron entre dos versiones de una app ni con dos mapeos de R8. Hay un solo mapeo, de R8 9.5.34.
+- Las series de picos y la tormenta de alertas son sintéticas (ruido de Poisson con semilla fija). SPIKES mide con 45 picos inyectados; ALERTS usa una sola tormenta de 160 issues que cae en una sola ventana de notificaciones, así que el comportamiento entre ventanas consecutivas no se midió.
 
 Los resultados negativos de las mediciones se agregan aquí al publicarlas.
