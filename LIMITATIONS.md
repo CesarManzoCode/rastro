@@ -9,6 +9,7 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - No hay interfaz de usuario, multi-tenencia, fusión manual de issues ni despliegue en nube. ClickHouse es solo destino de escritura.
 - Las fuentes de un source map no se resuelven como URL contra la ubicación del mapa: la ruta es `sourceRoot` (con `/` agregada si falta) seguida de la entrada de `sources`, sin normalizar `..` ni `./`. Un `sourceRoot` vacío produce rutas que empiezan con `/`, como manda el borrador.
 - El nombre de función original de JavaScript usa una aproximación de los caracteres de identificador de ECMAScript (alfanuméricos de Unicode, `$`, `_`, ZWNJ y ZWJ).
+- Los metadatos JSON de un mapeo de R8 se leen solo si caben en una línea de comentario, como los escribe R8; un objeto repartido en varias líneas, como algunos ejemplos de retrace.md, se ignora.
 - Una sola máquina: las cifras de rendimiento no dicen nada sobre escalar a varios nodos ni sobre réplicas de Kafka o ClickHouse.
 
 ## Medición

@@ -144,9 +144,12 @@ fn ecma426(suite: &Path, exclusions: &Path, report: &Path) -> anyhow::Result<Exi
 }
 
 /// Symbolicates JSONL events from stdin to stdout, one output line per non-blank input line,
-/// in order. Invalid and dead events are echoed with a top-level `dead_reason`.
+/// in order. Invalid and dead events are echoed with a top-level `dead_reason`. Warnings of the
+/// symbol sets (an R8 mapping version newer than the supported one) go to stderr.
 fn symbolicate(symbols: &Path) -> anyhow::Result<ExitCode> {
-    let store = SymbolStore::new(symbols, symbol_cache_bytes()?);
+    let store = SymbolStore::new(symbols, symbol_cache_bytes()?).with_warnings(|path, warning| {
+        eprintln!("symbolicate: {}: {warning}", path.display());
+    });
     let stdin = io::stdin();
     let mut input = stdin.lock();
     let mut output = BufWriter::new(io::stdout().lock());
