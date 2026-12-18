@@ -1,5 +1,7 @@
 //! `rastro` binary: the stable command-line interface used by the verification scripts.
 
+mod clickhouse;
+
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
