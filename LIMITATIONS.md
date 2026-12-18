@@ -8,6 +8,7 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - La app JVM se ofusca con R8 en modo classfile y corre en la JVM local, no en Android ni en un emulador. Las pilas de ART pueden diferir en marcos sintéticos.
 - No hay interfaz de usuario, multi-tenencia, fusión manual de issues ni despliegue en nube. ClickHouse es solo destino de escritura.
 - Las fuentes de un source map no se resuelven como URL contra la ubicación del mapa: la ruta es `sourceRoot` (con `/` agregada si falta) seguida de la entrada de `sources`, sin normalizar `..` ni `./`. Un `sourceRoot` vacío produce rutas que empiezan con `/`, como manda el borrador.
+- El nombre de función original de JavaScript usa una aproximación de los caracteres de identificador de ECMAScript (alfanuméricos de Unicode, `$`, `_`, ZWNJ y ZWJ).
 - Una sola máquina: las cifras de rendimiento no dicen nada sobre escalar a varios nodos ni sobre réplicas de Kafka o ClickHouse.
 
 ## Medición

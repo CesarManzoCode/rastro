@@ -35,3 +35,18 @@ Formato: una sección por versión; cambios y decisiones en términos del produc
 - `fixtures/ecma426/exclusions.json` vacío.
 - Decisión de diseño: `originalSource` se compara como texto con la URL decodificada (prefijo de `sourceRoot` más la entrada de `sources`), sin resolver contra la ubicación del mapa, igual que el resto del decodificador.
 - Decisión de diseño: en `checkMappingTransitive` cada posición original alimenta la búsqueda en el siguiente mapa de `intermediateMaps`; fuente, línea, columna y nombre esperados se comparan con lo que da el último mapa, y si un paso no tiene posición original el resultado es nulo. Un mapa intermedio con cualquier error hace fallar la prueba.
+
+### Almacén de símbolos, caché y simbolización de marcos JavaScript
+
+- Almacén de símbolos en `rastro-core` (`symbolication::store`): `js/<id>.map` con `js/<id>.min.js`, con `<id>` igual al `chunk_id` o a los 32 primeros hex del sha256 del `filename` sin query ni fragmento; la ruta `jvm/<map_id>.txt` existe pero su carga llega con el resolvedor de R8.
+- Caché `moka` sincrónica pesada con `approx_bytes()` del conjunto ya parseado (mapa más archivo minificado), capacidad en bytes configurable (`RASTRO_SYMBOL_CACHE_BYTES` en `rastro symbolicate`, 1 GiB por defecto; `0` la desactiva), caché negativa de ausentes con TTL de 60 s y contadores de aciertos, fallos, bytes y entradas para las métricas.
+- Resolución de marcos JS según §4.2: posición original en base 1, nombre de función por recorrido hacia atrás sobre el texto minificado en unidades UTF-16, `context_line` desde `sourcesContent` e `in_app` falso para `node_modules/` o `ignoreList`. Salida en la forma de §4.4.
+- Marcos Java, `custom` y de otras plataformas salen con `resolved: false` y `resolve_failure: "unsupported_platform"`.
+- `rastro symbolicate --symbols DIR`: JSONL de stdin a stdout en streaming; los eventos inválidos o con un símbolo corrupto salen como el evento original (o `{"raw": ...}` si no es un objeto JSON) con `dead_reason`.
+- Decisión de diseño: un marco sin resolver conserva en `source`, `line` y `column` el `filename`, `lineno` y `colno` crudos, para que la agrupación pueda usar el marco crudo más interno (§5, paso 3) después de simbolizar.
+- Decisión de diseño: dos motivos de fallo más allá de los del contrato: `missing_position` (falta `lineno` o `colno`, o vale 0) y `no_mapping` (la posición no tiene posición original en el mapa).
+- Decisión de diseño: al comparar el nombre minificado se quitan los prefijos `async ` y `new `, el sufijo ` [as alias]` y el receptor hasta el último punto (`Object.r` y `Clase.r` dan `r`); la coincidencia exige que el texto minificado no siga con un carácter de identificador (`return` no coincide con `r`). Si el nombre no es un identificador (`<anonymous>`) no se recorre el mapa.
+- Decisión de diseño: si falta `js/<id>.min.js` pero el mapa existe, el marco se resuelve y el nombre sale del mapping en la posición del marco. Un error de lectura distinto de «no existe» cuenta como símbolo corrupto: el evento muere y puede reprocesarse.
+- Decisión de diseño: un `chunk_id` que no es un nombre de archivo seguro (solo letras y dígitos ASCII, `.`, `_` y `-`, sin `.` inicial, hasta 128 caracteres) se trata como símbolo ausente, para que un marco no pueda leer fuera del almacén.
+- Decisión de diseño: dentro de un evento cada conjunto de símbolos se consulta una sola vez, también con la caché desactivada; `0` desactiva además la caché negativa.
+- `rastro-core` agrega `moka` (sync) y `sha2`, ambos permitidos por el contrato.

@@ -1,12 +1,16 @@
 //! `rastro` binary: the stable command-line interface used by the verification scripts.
 
+use std::io::{self, BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, bail};
-use rastro_core::conformance;
 use clap::{Parser, Subcommand};
+use rastro_core::conformance;
+use rastro_core::event::{DeadReason, parse_event};
+use rastro_core::symbolication::{DEFAULT_CACHE_BYTES, SymbolStore, symbolicate_event};
+use serde_json::{Map, Value};
 
 #[derive(Debug, Parser)]
 #[command(name = "rastro", version, about = "Exception ingestion pipeline")]
@@ -118,6 +122,7 @@ fn main() -> anyhow::Result<ExitCode> {
             exclusions,
             report,
         } => ecma426(suite, exclusions, report),
+        Command::Symbolicate { symbols } => symbolicate(symbols),
         other => bail!("`rastro {}` is not implemented yet", other.name()),
     }
 }
@@ -136,6 +141,72 @@ fn ecma426(suite: &Path, exclusions: &Path, report: &Path) -> anyhow::Result<Exi
     std::fs::write(report, format!("{json:#}\n"))
         .with_context(|| format!("writing {}", report.display()))?;
     Ok(ExitCode::from(outcome.exit_code() as u8))
+}
+
+/// Symbolicates JSONL events from stdin to stdout, one output line per non-blank input line,
+/// in order. Invalid and dead events are echoed with a top-level `dead_reason`.
+fn symbolicate(symbols: &Path) -> anyhow::Result<ExitCode> {
+    let store = SymbolStore::new(symbols, symbol_cache_bytes()?);
+    let stdin = io::stdin();
+    let mut input = stdin.lock();
+    let mut output = BufWriter::new(io::stdout().lock());
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        if input.read_until(b'\n', &mut line)? == 0 {
+            break;
+        }
+        let payload = trim_line_end(&line);
+        if payload.iter().all(u8::is_ascii_whitespace) {
+            continue;
+        }
+        let record = match parse_event(payload) {
+            Err(invalid) => dead_record(payload, invalid.reason()),
+            Ok(mut event) => match symbolicate_event(&mut event, &store) {
+                Ok(()) => serde_json::to_value(&event)?,
+                Err(_) => dead_record(payload, DeadReason::CorruptSymbolSet),
+            },
+        };
+        serde_json::to_writer(&mut output, &record)?;
+        output.write_all(b"\n")?;
+    }
+    output.flush()?;
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `RASTRO_SYMBOL_CACHE_BYTES`, or 1 GiB when unset.
+fn symbol_cache_bytes() -> anyhow::Result<u64> {
+    match std::env::var("RASTRO_SYMBOL_CACHE_BYTES") {
+        Ok(value) => value
+            .trim()
+            .parse()
+            .with_context(|| format!("RASTRO_SYMBOL_CACHE_BYTES={value:?} is not a byte count")),
+        Err(std::env::VarError::NotPresent) => Ok(DEFAULT_CACHE_BYTES),
+        Err(error) => Err(error).context("reading RASTRO_SYMBOL_CACHE_BYTES"),
+    }
+}
+
+fn trim_line_end(line: &[u8]) -> &[u8] {
+    let line = line.strip_suffix(b"\n").unwrap_or(line);
+    line.strip_suffix(b"\r").unwrap_or(line)
+}
+
+/// The original event with a top-level `dead_reason`, or `{"raw": <line>}` when the line is not
+/// a JSON object.
+fn dead_record(payload: &[u8], reason: DeadReason) -> Value {
+    let mut record = match serde_json::from_slice::<Value>(payload) {
+        Ok(Value::Object(object)) => object,
+        _ => {
+            let mut object = Map::new();
+            object.insert(
+                "raw".to_owned(),
+                Value::String(String::from_utf8_lossy(payload).into_owned()),
+            );
+            object
+        }
+    };
+    record.insert("dead_reason".to_owned(), Value::from(reason.as_str()));
+    Value::Object(record)
 }
 
 /// Current UTC time as `YYYY-MM-DDTHH:MM:SSZ`.
@@ -170,12 +241,35 @@ fn iso8601(secs: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::iso8601;
+    use super::*;
 
     #[test]
     fn formats_unix_seconds_as_utc() {
         assert_eq!(iso8601(0), "1970-01-01T00:00:00Z");
         assert_eq!(iso8601(951_782_400), "2000-02-29T00:00:00Z");
         assert_eq!(iso8601(1_797_465_599), "2026-12-16T23:59:59Z");
+    }
+
+    #[test]
+    fn dead_records_keep_the_event_or_the_raw_line() {
+        let object = dead_record(br#"{"event":"x","n":1}"#, DeadReason::InvalidSchema);
+        assert_eq!(
+            object,
+            serde_json::json!({"event": "x", "n": 1, "dead_reason": "invalid_schema"})
+        );
+        let raw = dead_record(b"{not json", DeadReason::InvalidJson);
+        assert_eq!(
+            raw,
+            serde_json::json!({"raw": "{not json", "dead_reason": "invalid_json"})
+        );
+        let array = dead_record(b"[1]", DeadReason::InvalidSchema);
+        assert_eq!(array["raw"], "[1]");
+    }
+
+    #[test]
+    fn line_ends_are_trimmed() {
+        assert_eq!(trim_line_end(b"{}\r\n"), b"{}");
+        assert_eq!(trim_line_end(b"{}\n"), b"{}");
+        assert_eq!(trim_line_end(b"{}"), b"{}");
     }
 }
