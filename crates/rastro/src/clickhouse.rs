@@ -3,11 +3,8 @@
 //! Rows for `rastro.events`, `rastro.issues` and `rastro.alerts`, the pure conversions that build
 //! them, the batch insert into `rastro.events` and the queries that resume the consumer
 //! (`max(kafka_offset)` per partition) and rebuild the spike detector (counts per issue and
-//! bucket of the last hour). `inserted_at` is never sent: the server fills it.
-#![allow(
-    dead_code,
-    reason = "the consumer of `rastro serve` uses this module once it is wired"
-)]
+//! bucket of the last hour), plus the queries that settle an `INSERT` whose outcome the client
+//! did not see. `inserted_at` is never sent: the server fills it.
 
 use std::collections::BTreeMap;
 
@@ -107,7 +104,10 @@ pub struct AlertRow {
 
 /// UUID v5 of `<partition>:<offset>` in [`OFFSET_NAMESPACE`].
 pub fn offset_uuid(partition: u16, offset: u64) -> Uuid {
-    Uuid::new_v5(&OFFSET_NAMESPACE, format!("{partition}:{offset}").as_bytes())
+    Uuid::new_v5(
+        &OFFSET_NAMESPACE,
+        format!("{partition}:{offset}").as_bytes(),
+    )
 }
 
 /// The `ok` row of a symbolicated and grouped event read from `partition` at `offset`.
@@ -123,15 +123,13 @@ pub fn ok_event_row(
     offset: u64,
 ) -> EventRow {
     let list = &event.properties.exception_list;
-    let mut properties = serde_json::to_value(&event.properties)
-        .expect("event properties serialize to JSON");
+    let mut properties =
+        serde_json::to_value(&event.properties).expect("event properties serialize to JSON");
     if let Value::Object(map) = &mut properties {
         map.remove("$exception_list");
     }
     EventRow {
-        uuid: event
-            .uuid
-            .unwrap_or_else(|| offset_uuid(partition, offset)),
+        uuid: event.uuid.unwrap_or_else(|| offset_uuid(partition, offset)),
         status: STATUS_OK,
         dead_reason: String::new(),
         timestamp: event
@@ -261,10 +259,16 @@ impl std::fmt::Display for BatchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             BatchError::TooManyRows(rows) => {
-                write!(f, "batch of {rows} rows exceeds the {MAX_BATCH_ROWS} row limit")
+                write!(
+                    f,
+                    "batch of {rows} rows exceeds the {MAX_BATCH_ROWS} row limit"
+                )
             }
             BatchError::TooManyBytes(bytes) => {
-                write!(f, "batch of {bytes} bytes exceeds the {MAX_BATCH_BYTES} byte limit")
+                write!(
+                    f,
+                    "batch of {bytes} bytes exceeds the {MAX_BATCH_BYTES} byte limit"
+                )
             }
         }
     }
@@ -272,13 +276,14 @@ impl std::fmt::Display for BatchError {
 
 impl std::error::Error for BatchError {}
 
-/// Checks the caps of §7.1 that keep the `INSERT` of a batch in one block.
+/// Checks the caps of §7.1 that keep the `INSERT` of a batch in one block. A single row always
+/// passes: it is one block whatever its size, and refusing it would stall its partition.
 pub fn check_batch(batch: &[EventRow]) -> Result<(), BatchError> {
     if batch.len() > MAX_BATCH_ROWS {
         return Err(BatchError::TooManyRows(batch.len()));
     }
     let bytes: usize = batch.iter().map(EventRow::encoded_len).sum();
-    if bytes > MAX_BATCH_BYTES {
+    if bytes > MAX_BATCH_BYTES && batch.len() > 1 {
         return Err(BatchError::TooManyBytes(bytes));
     }
     Ok(())
@@ -296,8 +301,13 @@ pub fn client(url: &str, user: &str, password: &str) -> Client {
 /// Writes one batch to `rastro.events` as a single `INSERT` with
 /// `input_format_parallel_parsing=0`, so the server receives it as one block and the insert is
 /// atomic (§7.2, D02). A batch over the caps of §7.1 is rejected before anything is sent; an
-/// empty batch sends nothing.
-pub async fn insert_events(client: &Client, batch: &[EventRow]) -> anyhow::Result<()> {
+/// empty batch sends nothing. With `query_id`, the statement runs under that id, so a caller that
+/// did not see the outcome can tell when it has finished ([`insert_running`]).
+pub async fn insert_events(
+    client: &Client,
+    batch: &[EventRow],
+    query_id: Option<&str>,
+) -> anyhow::Result<()> {
     check_batch(batch)?;
     if batch.is_empty() {
         return Ok(());
@@ -306,6 +316,9 @@ pub async fn insert_events(client: &Client, batch: &[EventRow]) -> anyhow::Resul
         .insert_unescaped::<EventRow>("rastro.events")
         .await?
         .with_setting("input_format_parallel_parsing", "0");
+    if let Some(query_id) = query_id {
+        insert = insert.with_setting("query_id", query_id);
+    }
     for row in batch {
         insert.write(row).await?;
     }
@@ -358,6 +371,52 @@ pub async fn max_offsets(client: &Client) -> anyhow::Result<BTreeMap<u16, u64>> 
         .collect())
 }
 
+#[derive(Debug, Row, Deserialize)]
+struct PartitionMax {
+    rows: u64,
+    max_offset: u64,
+}
+
+/// `max(kafka_offset)` of `partition` in `rastro.events`, or `None` when it has no rows.
+pub async fn partition_max_offset(client: &Client, partition: u16) -> anyhow::Result<Option<u64>> {
+    let max = client
+        .query(
+            "SELECT count() AS rows, max(kafka_offset) AS max_offset \
+             FROM rastro.events WHERE kafka_partition = ?",
+        )
+        .bind(partition)
+        .fetch_one::<PartitionMax>()
+        .await
+        .with_context(|| format!("reading max(kafka_offset) of partition {partition}"))?;
+    Ok((max.rows > 0).then_some(max.max_offset))
+}
+
+/// Whether the statement with `query_id` is still running on the server.
+pub async fn insert_running(client: &Client, query_id: &str) -> anyhow::Result<bool> {
+    let running = client
+        .query("SELECT count() FROM system.processes WHERE query_id = ?")
+        .bind(query_id)
+        .fetch_one::<u64>()
+        .await
+        .context("reading system.processes")?;
+    Ok(running > 0)
+}
+
+/// Whether any `INSERT` into `rastro.events` is running on the server, such as one sent by a
+/// previous process that was killed after sending it. Resuming before it ends could read a
+/// `max(kafka_offset)` that does not count its rows yet.
+pub async fn events_insert_running(client: &Client) -> anyhow::Result<bool> {
+    let running = client
+        .query(
+            "SELECT count() FROM system.processes \
+             WHERE startsWith(query, 'INSERT INTO rastro.events')",
+        )
+        .fetch_one::<u64>()
+        .await
+        .context("reading system.processes")?;
+    Ok(running > 0)
+}
+
 /// Offset where the consumer of `partition` resumes (§7.4): `max(kafka_offset)+1`, or `None`
 /// (the beginning of the partition) when it has no rows.
 pub fn resume_offset(max_offsets: &BTreeMap<u16, u64>, partition: u16) -> Option<u64> {
@@ -383,7 +442,8 @@ pub async fn bucket_counts(
     baseline_buckets: u32,
 ) -> anyhow::Result<Vec<(String, i64, u64)>> {
     let bucket_ms = i64::from(bucket_seconds) * 1000;
-    let since_ms = now_ms.div_euclid(bucket_ms) * bucket_ms - i64::from(baseline_buckets) * bucket_ms;
+    let since_ms =
+        now_ms.div_euclid(bucket_ms) * bucket_ms - i64::from(baseline_buckets) * bucket_ms;
     let rows = client
         .query(
             "SELECT issue_id, \
@@ -461,7 +521,11 @@ pub fn parse_timestamp_ms(text: &str) -> Option<i64> {
             if h > 23 || m > 59 {
                 return None;
             }
-            if *sign == b'-' { -(h * 60 + m) } else { h * 60 + m }
+            if *sign == b'-' {
+                -(h * 60 + m)
+            } else {
+                h * 60 + m
+            }
         }
         _ => return None,
     };
@@ -558,7 +622,10 @@ mod tests {
         );
         assert_eq!(row.status, STATUS_OK);
         assert_eq!(row.dead_reason, "");
-        assert_eq!(row.timestamp, parse_timestamp_ms("2026-12-01T10:15:30.250Z").unwrap());
+        assert_eq!(
+            row.timestamp,
+            parse_timestamp_ms("2026-12-01T10:15:30.250Z").unwrap()
+        );
         assert_eq!(row.distinct_id, "user-3");
         assert_eq!(row.issue_id, grouping.issue_id);
         assert_eq!(row.fingerprint, grouping.fingerprint);
@@ -653,10 +720,10 @@ mod tests {
         assert_eq!((row.first_seen, row.version), (5, 6));
 
         let (mut event, grouping) = chained_event();
-        event
-            .properties
-            .extra
-            .insert("$issue_description".to_owned(), Value::from("ñ".repeat(300)));
+        event.properties.extra.insert(
+            "$issue_description".to_owned(),
+            Value::from("ñ".repeat(300)),
+        );
         let row = issue_row(&event, &grouping, 0, 0);
         assert_eq!(row.name, "Error");
         assert_eq!(row.description.chars().count(), MAX_ISSUE_TEXT_CHARS);
@@ -679,7 +746,10 @@ mod tests {
         };
         let row = alert_row(&spike, &alert).unwrap();
         assert_eq!(row.issue_id.to_string(), issue);
-        assert_eq!((row.bucket_start, row.window_start, row.count), (1_800_000_000, 1_800_000_300, 90));
+        assert_eq!(
+            (row.bucket_start, row.window_start, row.count),
+            (1_800_000_000, 1_800_000_300, 90)
+        );
         assert_eq!(row.status, "suppressed");
         let bad = Alert {
             issue_id: "not-a-uuid".to_owned(),
@@ -705,6 +775,12 @@ mod tests {
             check_batch(&vec![big; fits + 1]),
             Err(BatchError::TooManyBytes(per_row * (fits + 1)))
         );
+
+        // One row is one block whatever its size.
+        let mut huge = row;
+        huge.exception_list = "z".repeat(MAX_BATCH_BYTES);
+        assert_eq!(check_batch(std::slice::from_ref(&huge)), Ok(()));
+        assert!(check_batch(&[huge.clone(), huge]).is_err());
     }
 
     #[test]
@@ -728,9 +804,18 @@ mod tests {
     fn parses_iso8601_instants() {
         assert_eq!(parse_timestamp_ms("1970-01-01T00:00:00Z"), Some(0));
         assert_eq!(parse_timestamp_ms("1970-01-01T00:00:00.5Z"), Some(500));
-        assert_eq!(parse_timestamp_ms("2000-02-29T00:00:00.123456Z"), Some(951_782_400_123));
-        assert_eq!(parse_timestamp_ms("2000-02-29 02:00:00+02:00"), Some(951_782_400_000));
-        assert_eq!(parse_timestamp_ms("2000-02-28T19:00:00-0500"), Some(951_782_400_000));
+        assert_eq!(
+            parse_timestamp_ms("2000-02-29T00:00:00.123456Z"),
+            Some(951_782_400_123)
+        );
+        assert_eq!(
+            parse_timestamp_ms("2000-02-29 02:00:00+02:00"),
+            Some(951_782_400_000)
+        );
+        assert_eq!(
+            parse_timestamp_ms("2000-02-28T19:00:00-0500"),
+            Some(951_782_400_000)
+        );
         assert_eq!(parse_timestamp_ms("2001-02-29T00:00:00Z"), None);
         assert_eq!(parse_timestamp_ms("2000-02-29T00:00:00"), None);
         assert_eq!(parse_timestamp_ms("2000-02-29T00:00:00.Z"), None);
@@ -774,11 +859,27 @@ mod tests {
                 row
             })
             .collect();
-        batch.push(dead_event_row(b"{not json", DeadReason::InvalidJson, 0, partition, 5));
-        insert_events(&client, &batch).await.expect("batch inserts");
+        batch.push(dead_event_row(
+            b"{not json",
+            DeadReason::InvalidJson,
+            0,
+            partition,
+            5,
+        ));
+        insert_events(&client, &batch, None)
+            .await
+            .expect("batch inserts");
 
         let offsets = max_offsets(&client).await.expect("offsets read");
         assert_eq!(offsets.get(&partition), Some(&5));
         assert_eq!(resume_offset(&offsets, partition), Some(6));
+        assert_eq!(
+            partition_max_offset(&client, partition).await.unwrap(),
+            Some(5)
+        );
+        assert_eq!(
+            partition_max_offset(&client, partition + 1).await.unwrap(),
+            None
+        );
     }
 }
