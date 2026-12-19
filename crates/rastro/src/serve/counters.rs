@@ -1,9 +1,16 @@
-//! Counting points of the consumer for the metrics of §7.8. The pipeline reports through
-//! [`Recorder`]; the Prometheus exposition implements it. Row counters are reported only after
-//! ClickHouse confirms the `INSERT` that wrote them.
+//! Counting points of the pipeline for the metrics of §7.8. The HTTP capture and the consumer
+//! report through [`Recorder`]; the Prometheus exposition ([`super::metrics::Metrics`])
+//! implements it. Row counters are reported only after ClickHouse confirms the `INSERT` that
+//! wrote them.
+
+use rastro_core::symbolication::CacheStats;
 
 /// Receiver of the pipeline's counts. Every method defaults to doing nothing.
 pub trait Recorder: Send + Sync {
+    /// Events of HTTP bodies whose every event Kafka acknowledged
+    /// (`rastro_events_received_total{source="http"}`).
+    fn events_received(&self, _count: u64) {}
+
     /// Messages read from Kafka (`rastro_events_consumed_total`).
     fn events_consumed(&self, _count: u64) {}
 
@@ -35,10 +42,17 @@ pub trait Recorder: Send + Sync {
     /// Confirmation time minus `$rastro_sent_at` of one `ok` row
     /// (`rastro_event_latency_seconds`).
     fn event_latency_seconds(&self, _seconds: f64) {}
+
+    /// Current counters and size of the symbol cache (`rastro_symbol_cache_hits_total`,
+    /// `rastro_symbol_cache_misses_total`, `rastro_symbol_cache_bytes`). The counters in `stats`
+    /// are totals since the store was created.
+    fn symbol_cache(&self, _stats: CacheStats) {}
 }
 
 /// A recorder that drops every count.
+#[cfg(test)]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoopRecorder;
 
+#[cfg(test)]
 impl Recorder for NoopRecorder {}

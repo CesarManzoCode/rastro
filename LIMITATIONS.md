@@ -30,5 +30,8 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - `rastro_issues_created_total` cuenta los issues nuevos para cada proceso: tras un reinicio, el primer evento de un issue ya existente lo vuelve a contar y reescribe su fila (que `ReplacingMergeTree` colapsa en la primera).
 - La app JVM solo existe en `v1`: GROUPING-VERSIONES cubre únicamente bugs de JavaScript, y ni la agrupación ni el retrazado de marcos Java se midieron entre dos versiones de una app ni con dos mapeos de R8. Hay un solo mapeo, de R8 9.5.34.
 - Las series de picos y la tormenta de alertas son sintéticas (ruido de Poisson con semilla fija). SPIKES mide con 45 picos inyectados; ALERTS usa una sola tormenta de 160 issues que cae en una sola ventana de notificaciones, así que el comportamiento entre ventanas consecutivas no se midió.
+- La captura HTTP asigna el UUID v4 a un evento sin `uuid` en cada solicitud: si un cliente reintenta tras un 503 (o tras perder la respuesta), un evento que Kafka sí había confirmado queda dos veces en el tópico con UUID distintos. Con `uuid` propio del cliente, las dos copias llevan el mismo UUID pero siguen siendo dos mensajes y dos filas.
+- Un 503 de `/batch/` no dice qué eventos del cuerpo llegaron a Kafka: los confirmados antes de la falla quedan publicados.
+- `rastro_symbol_cache_bytes` y los contadores de la caché se actualizan una vez por segundo, no en cada consulta.
 
 Los resultados negativos de las mediciones se agregan aquí al publicarlas.

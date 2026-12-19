@@ -17,9 +17,7 @@ pub struct Config {
     pub rules_path: PathBuf,
     pub spikes_config: PathBuf,
     pub notify_path: PathBuf,
-    #[allow(dead_code, reason = "read by the HTTP capture server")]
     pub http_addr: String,
-    #[allow(dead_code, reason = "read by the metrics server")]
     pub metrics_addr: String,
 }
 
