@@ -14,7 +14,7 @@ use rastro_core::alerts::Notification;
 use rastro_core::event::{DeadReason, ExceptionEvent, FrameLang, Stacktrace, parse_event};
 use rastro_core::grouping::{Rules, group_event};
 use rastro_core::spikes::{Monitor, Output, Spike};
-use rastro_core::symbolication::{SymbolStore, symbolicate_event};
+use rastro_core::symbolication::{CacheStats, SymbolStore, symbolicate_event};
 use serde_json::Value;
 use tokio::sync::mpsc::UnboundedSender;
 use uuid::Uuid;
@@ -134,6 +134,11 @@ impl Processor {
         let outputs = monitor.advance_to(now_ms);
         self.send(outputs);
         drop(monitor);
+    }
+
+    /// Counters and size of the symbol cache.
+    pub fn cache_stats(&self) -> CacheStats {
+        self.store.stats()
     }
 
     /// Hands outputs to the publisher; call it with the detector locked.

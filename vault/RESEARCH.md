@@ -62,6 +62,8 @@ Versiones estables al 7 de diciembre de 2026 (crates.io). Verificado aquí: `rdk
 
 `rdkafka` 0.40.0 (código del crate en esta máquina): `StreamConsumer::split_partition_queue` (sobre `Arc<StreamConsumer>`), `StreamPartitionQueue::recv`, `Consumer::assign`, `fetch_metadata` y `fetch_watermarks`, `TopicPartitionList::add_partition_offset` con `Offset::Offset` u `Offset::Beginning`; la cola principal debe seguir atendiéndose con `StreamConsumer::recv`. `Cargo.lock` resuelve `rdkafka` 0.40.0, `rdkafka-sys` 4.11.1+2.16.0 y `tracing-subscriber` 0.3.24. `clickhouse` 0.15.3: `Insert::with_setting("query_id", …)` pasa el id como parámetro de la URL, igual que el propio crate con su `settings::QUERY_ID`.
 
+`axum` 0.8.9, `axum-core` 0.5.6 y `prometheus-client` 0.26.0 (código de los crates en esta máquina, resueltos en `Cargo.lock`): `axum::serve` sobre `tokio::net::TcpListener` (feature `tokio`), `DefaultBodyLimit::max`, el extractor `Bytes` lee el cuerpo por `http_body_util::Limited` y responde 413 al pasar el tope; `Registry::register` sin `_total` (el codificador lo agrega a los contadores), `Family`, `Counter::inc_by`, `Gauge::set` (i64), `Histogram::new(buckets)`, `#[derive(EncodeLabelSet)]`, `encoding::text::encode` (OpenMetrics, termina en `# EOF`). Productor de librdkafka 2.16.0 (`CONFIGURATION.md` de `rdkafka-sys` 4.11.1+2.16.0): `enable.idempotence`, `acks` (`all` = -1), `message.max.bytes` (mínimo 1000, por defecto 1000000), `message.timeout.ms`; `FutureProducer::send_result` encola sin esperar y devuelve un `DeliveryFuture`.
+
 ## Agrupación y evaluación
 
 | Fuente | Qué fija |

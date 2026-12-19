@@ -1,4 +1,5 @@
-//! `rastro serve`: Kafka consumer, batch processing and ClickHouse writes (contract §7.1–§7.5).
+//! `rastro serve`: HTTP capture, Kafka consumer, batch processing, ClickHouse writes and
+//! Prometheus metrics (contract §7.1–§7.8), all in one tokio runtime.
 //!
 //! Start-up order: wait until no `INSERT` of a previous process is still running, read
 //! `max(kafka_offset)` per partition and the counts of the last hour from ClickHouse, rebuild the
@@ -9,8 +10,10 @@
 //! point (D03).
 
 mod batch;
+mod capture;
 mod config;
 mod counters;
+mod metrics;
 mod process;
 
 use std::collections::BTreeMap;
@@ -33,6 +36,7 @@ use rdkafka::consumer::stream_consumer::StreamPartitionQueue;
 use rdkafka::consumer::{Consumer, DefaultConsumerContext, StreamConsumer};
 use rdkafka::error::KafkaResult;
 use rdkafka::{ClientConfig, Message as _, TopicPartitionList};
+use tokio::net::TcpListener;
 use tokio::sync::mpsc::{UnboundedReceiver, unbounded_channel};
 use tokio::task::JoinSet;
 use uuid::Uuid;
@@ -43,7 +47,9 @@ use crate::clickhouse::{
 };
 use batch::{Batcher, Message, first_unwritten, insert_chunks, is_new, start_offsets};
 pub use config::Config;
-pub use counters::{NoopRecorder, Recorder};
+pub use counters::Recorder;
+use capture::KafkaProducer;
+use metrics::Metrics;
 use process::{Processed, Processor, alert_outputs};
 
 /// `group.id` of the consumer. librdkafka refuses `assign` without one, but the consumer never
@@ -72,8 +78,36 @@ pub fn serve() -> anyhow::Result<ExitCode> {
         .enable_all()
         .build()
         .context("starting the tokio runtime")?;
-    runtime.block_on(run(config, Arc::new(NoopRecorder)))?;
+    runtime.block_on(run_all(config))?;
     Ok(ExitCode::SUCCESS)
+}
+
+/// Runs the consumer, the HTTP capture on `RASTRO_HTTP_ADDR` and `GET /metrics` on
+/// `RASTRO_METRICS_ADDR` together until one of them fails; never returns `Ok`.
+pub async fn run_all(config: Config) -> anyhow::Result<()> {
+    let metrics = Arc::new(Metrics::new());
+    let recorder: Arc<dyn Recorder> = metrics.clone();
+    let producer = KafkaProducer::new(&config.kafka_brokers, &config.kafka_topic)?;
+    let http = TcpListener::bind(&config.http_addr)
+        .await
+        .with_context(|| format!("binding the HTTP capture to {}", config.http_addr))?;
+    let exposition = TcpListener::bind(&config.metrics_addr)
+        .await
+        .with_context(|| format!("binding the metrics server to {}", config.metrics_addr))?;
+    tracing::info!(http = %config.http_addr, metrics = %config.metrics_addr, "listening");
+    let capture = axum::serve(http, capture::router(producer, recorder.clone()));
+    let scrape = axum::serve(exposition, metrics::router(metrics));
+    tokio::select! {
+        result = run(config, recorder) => result,
+        result = capture.into_future() => {
+            result.context("the HTTP capture stopped")?;
+            bail!("the HTTP capture stopped")
+        }
+        result = scrape.into_future() => {
+            result.context("the metrics server stopped")?;
+            bail!("the metrics server stopped")
+        }
+    }
 }
 
 /// What the partition tasks share.
@@ -479,12 +513,14 @@ async fn publish_task(
     bail!("the alert channel closed")
 }
 
-/// Moves the detector's clock every second, so buckets close and digests go out without events.
+/// Moves the detector's clock every second, so buckets close and digests go out without events,
+/// and reports the symbol cache.
 async fn clock_task(shared: Arc<Shared>) -> anyhow::Result<()> {
     let mut tick = tokio::time::interval(CLOCK_TICK);
     loop {
         tick.tick().await;
         shared.processor.advance_to(unix_ms());
+        shared.recorder.symbol_cache(shared.processor.cache_stats());
     }
 }
 
