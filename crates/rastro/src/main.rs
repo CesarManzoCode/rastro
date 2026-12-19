@@ -1,6 +1,7 @@
 //! `rastro` binary: the stable command-line interface used by the verification scripts.
 
 mod clickhouse;
+mod serve;
 
 use std::io::{self, BufRead, BufWriter, Write};
 use std::path::{Path, PathBuf};
@@ -129,6 +130,7 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Symbolicate { symbols } => symbolicate(symbols),
         Command::Group { symbols, rules } => group(symbols, rules),
         Command::Spikes { config } => spikes(config),
+        Command::Serve => serve::serve(),
         other => bail!("`rastro {}` is not implemented yet", other.name()),
     }
 }
@@ -293,13 +295,18 @@ fn dead_group_record(payload: &[u8], reason: DeadReason) -> Value {
 /// `RASTRO_SYMBOL_CACHE_BYTES`, or 1 GiB when unset.
 fn symbol_cache_bytes() -> anyhow::Result<u64> {
     match std::env::var("RASTRO_SYMBOL_CACHE_BYTES") {
-        Ok(value) => value
-            .trim()
-            .parse()
-            .with_context(|| format!("RASTRO_SYMBOL_CACHE_BYTES={value:?} is not a byte count")),
+        Ok(value) => parse_cache_bytes(&value),
         Err(std::env::VarError::NotPresent) => Ok(DEFAULT_CACHE_BYTES),
         Err(error) => Err(error).context("reading RASTRO_SYMBOL_CACHE_BYTES"),
     }
+}
+
+/// A `RASTRO_SYMBOL_CACHE_BYTES` value: a byte count, 0 to disable the cache.
+fn parse_cache_bytes(value: &str) -> anyhow::Result<u64> {
+    value
+        .trim()
+        .parse()
+        .with_context(|| format!("RASTRO_SYMBOL_CACHE_BYTES={value:?} is not a byte count"))
 }
 
 fn trim_line_end(line: &[u8]) -> &[u8] {
