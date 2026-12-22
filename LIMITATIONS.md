@@ -34,4 +34,7 @@ Fuente única de lo que el proyecto no demuestra. Ningún otro archivo repite es
 - Un 503 de `/batch/` no dice qué eventos del cuerpo llegaron a Kafka: los confirmados antes de la falla quedan publicados.
 - `rastro_symbol_cache_bytes` y los contadores de la caché se actualizan una vez por segundo, no en cada consulta.
 
+- El corpus de carga (`build/perf/corpus.jsonl`) tiene dos `distinct_id`, uno para JavaScript y otro para Java, y la clave de partición es `distinct_id`: THROUGHPUT, THROUGHPUT-FRIO y RESILIENCE cargan dos de las doce particiones, una con casi toda la carga. No miden el reparto entre particiones de un tráfico con muchos usuarios.
+- El criterio de resiliencia busca el `SIGKILL` de `rastro` en `docker events` después de la corrida. El daemon de Docker guarda en memoria solo una cantidad acotada de eventos recientes: si otros contenedores de la máquina generan muchos eventos durante la corrida, el `SIGKILL` sale del búfer antes de la consulta aunque haya ocurrido (`build/reports/resilience.json` registra el `kill` con su resultado).
+
 Los resultados negativos de las mediciones se agregan aquí al publicarlas.

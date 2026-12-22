@@ -252,7 +252,7 @@ mod tests {
     #[test]
     fn rows_split_into_ordered_chunks_under_the_caps() {
         let small = rows(0..10, 10);
-        assert_eq!(insert_chunks(&small), [0..10]);
+        assert_eq!(insert_chunks(&small), vec![0..10]);
         assert!(insert_chunks(&[]).is_empty());
 
         let many = rows(0..MAX_BATCH_ROWS as u64 + 5, 1);

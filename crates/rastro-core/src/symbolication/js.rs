@@ -1,7 +1,7 @@
 //! Resolution of one JavaScript frame against its source map (contract §4.2).
 
 use crate::event::{FrameLang, JsFrame, ResolvedFrame};
-use crate::sourcemap::{Mapping, text};
+use crate::sourcemap::Mapping;
 
 use super::scope;
 use super::store::{JsSymbols, MinifiedSource};
@@ -55,11 +55,8 @@ pub fn resolve(frame: &JsFrame, raw_index: usize, symbols: &JsSymbols) -> Resolv
         .is_some_and(|s| s.contains("node_modules/"));
     let mangled_name = frame.function.clone().unwrap_or_default();
     let resolved_name = original_function_name(symbols, &mangled_name, line, column, &mapping);
-    let context_line = original
-        .source
-        .content
-        .as_deref()
-        .and_then(|content| text::line(content, original.line as usize))
+    let context_line = symbols
+        .source_line(original.source_index, original.line)
         .map(str::to_owned);
     ResolvedFrame {
         raw_index,
@@ -148,9 +145,7 @@ fn text_after_name<'a>(
     mapping: &Mapping<'_>,
     name: &str,
 ) -> Option<&'a str> {
-    let tail = minified
-        .line(mapping.generated_line)
-        .and_then(|line| text::utf16_tail(line, mapping.generated_column))?;
+    let tail = minified.tail(mapping.generated_line, mapping.generated_column)?;
     tail.strip_prefix(name)
         .filter(|rest| !rest.chars().next().is_some_and(is_identifier_part))
 }

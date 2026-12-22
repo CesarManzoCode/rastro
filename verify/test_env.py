@@ -1,6 +1,7 @@
 """Unit tests for the pure builders of scripts/env.py (imported by path; no Docker)."""
 
 import importlib.util
+import json
 import os
 import unittest
 
@@ -25,6 +26,35 @@ class TopicCommandTest(unittest.TestCase):
         cmd = env.topic_list_command()
         self.assertEqual(cmd[-1], "--list")
         self.assertEqual(cmd[cmd.index("--bootstrap-server") + 1], "rastro-kafka:29092")
+
+
+class EmptyTopicTest(unittest.TestCase):
+    def test_offsets_command_reads_high_watermarks(self):
+        cmd = env.topic_offsets_command()
+        self.assertEqual(cmd[:4], ["docker", "exec", "rastro-kafka", "/opt/kafka/bin/kafka-get-offsets.sh"])
+        self.assertEqual(cmd[cmd.index("--topic") + 1], "exceptions")
+        self.assertEqual(cmd[cmd.index("--time") + 1], "latest")
+        self.assertEqual(cmd[cmd.index("--bootstrap-server") + 1], "rastro-kafka:29092")
+
+    def test_parse_offsets_of_the_topic_only(self):
+        text = "exceptions:0:2\nexceptions:11:0\nexceptions:8:7301542\nother:1:9\nnoise\n"
+        self.assertEqual(env.parse_topic_offsets(text), {0: 2, 11: 0, 8: 7301542})
+        self.assertEqual(env.parse_topic_offsets(""), {})
+
+    def test_delete_records_json_skips_empty_partitions(self):
+        payload = json.loads(env.delete_records_json({8: 7301542, 1: 0, 0: 2}))
+        self.assertEqual(payload, {"version": 1, "partitions": [
+            {"topic": "exceptions", "partition": 0, "offset": 2},
+            {"topic": "exceptions", "partition": 8, "offset": 7301542},
+        ]})
+        self.assertIsNone(env.delete_records_json({0: 0, 1: 0}))
+
+    def test_delete_records_command_reads_its_file_from_stdin(self):
+        cmd = env.delete_records_command()
+        self.assertEqual(cmd[:6], ["docker", "exec", "-i", "rastro-kafka", "sh", "-c"])
+        self.assertIn("cat > /tmp/rastro-delete-records.json && /opt/kafka/bin/kafka-delete-records.sh", cmd[6])
+        self.assertIn("--offset-json-file /tmp/rastro-delete-records.json", cmd[6])
+        self.assertIn("--bootstrap-server rastro-kafka:29092", cmd[6])
 
 
 class TofuVarsTest(unittest.TestCase):

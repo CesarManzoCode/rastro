@@ -28,7 +28,9 @@ pub const CONTENT_TYPE_OPENMETRICS: &str =
     "application/openmetrics-text; version=1.0.0; charset=utf-8";
 
 /// Bucket bounds of `rastro_insert_seconds`, in seconds.
-const INSERT_BUCKETS: [f64; 11] = [0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0];
+const INSERT_BUCKETS: [f64; 11] = [
+    0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0,
+];
 /// Bucket bounds of `rastro_event_latency_seconds`, in seconds; 5 s is the p99 bound of D10.
 const LATENCY_BUCKETS: [f64; 13] = [
     0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1.0, 2.5, 5.0, 10.0, 30.0, 60.0, 300.0,
@@ -179,18 +181,19 @@ impl Metrics {
             event_latency_seconds.clone(),
         );
 
-        received.get_or_create(&SourceLabels {
+        // Created at zero so the series exist before the first event; the guard is dropped at once.
+        drop(received.get_or_create(&SourceLabels {
             source: SOURCE_HTTP.to_owned(),
-        });
+        }));
         for reason in [
             DeadReason::InvalidJson,
             DeadReason::InvalidSchema,
             DeadReason::Oversized,
             DeadReason::CorruptSymbolSet,
         ] {
-            dead.get_or_create(&ReasonLabels {
+            drop(dead.get_or_create(&ReasonLabels {
                 reason: reason.as_str().to_owned(),
-            });
+            }));
         }
 
         Self {
@@ -366,8 +369,14 @@ mod tests {
             );
         }
         for histogram in ["rastro_insert_seconds", "rastro_event_latency_seconds"] {
-            assert!(text.contains(&format!("# TYPE {histogram} histogram")), "{text}");
-            assert!(text.contains(&format!("{histogram}_bucket{{le=\"5.0\"}}")), "{text}");
+            assert!(
+                text.contains(&format!("# TYPE {histogram} histogram")),
+                "{text}"
+            );
+            assert!(
+                text.contains(&format!("{histogram}_bucket{{le=\"5.0\"}}")),
+                "{text}"
+            );
             assert!(text.contains(&format!("{histogram}_sum ")), "{text}");
         }
     }
@@ -402,7 +411,13 @@ mod tests {
         // A stale total from a concurrent caller adds nothing.
         metrics.symbol_cache(stats(6, 2));
         let text = metrics.render();
-        assert!(text.contains("rastro_symbol_cache_hits_total 10\n"), "{text}");
-        assert!(text.contains("rastro_symbol_cache_misses_total 3\n"), "{text}");
+        assert!(
+            text.contains("rastro_symbol_cache_hits_total 10\n"),
+            "{text}"
+        );
+        assert!(
+            text.contains("rastro_symbol_cache_misses_total 3\n"),
+            "{text}"
+        );
     }
 }

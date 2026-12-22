@@ -46,9 +46,9 @@ use crate::clickhouse::{
     insert_issues, insert_running, max_offsets, partition_max_offset, resume_offset,
 };
 use batch::{Batcher, Message, first_unwritten, insert_chunks, is_new, start_offsets};
+use capture::KafkaProducer;
 pub use config::Config;
 pub use counters::Recorder;
-use capture::KafkaProducer;
 use metrics::Metrics;
 use process::{Processed, Processor, alert_outputs};
 
@@ -113,6 +113,8 @@ pub async fn run_all(config: Config) -> anyhow::Result<()> {
 /// What the partition tasks share.
 struct Shared {
     client: Client,
+    /// Worker threads of the runtime, the most parts a batch is prepared in.
+    workers: usize,
     processor: Processor,
     recorder: Arc<dyn Recorder>,
     /// Next offset to write per partition, after the last confirmed `INSERT`; -1 when unknown.
@@ -193,6 +195,7 @@ pub async fn run(config: Config, recorder: Arc<dyn Recorder>) -> anyhow::Result<
 
     let shared = Arc::new(Shared {
         client,
+        workers: std::thread::available_parallelism().map_or(1, NonZero::get),
         processor,
         recorder,
         positions: partitions
@@ -359,11 +362,7 @@ async fn write_batch(
     };
     shared.recorder.events_consumed(messages.len() as u64);
     let received_ms = unix_ms();
-    let worker = shared.clone();
-    let processed =
-        tokio::task::spawn_blocking(move || worker.processor.process(&messages, received_ms))
-            .await
-            .context("processing a batch")?;
+    let processed = process_batch(shared, messages, received_ms).await?;
     let Processed {
         rows,
         issues,
@@ -390,6 +389,46 @@ async fn write_batch(
     }
     report_rows(&*shared.recorder, &rows, &frames, &sent_at_ms, confirmed_ms);
     Ok(())
+}
+
+/// Runs the CPU work of a batch in `spawn_blocking` (§7.5): the messages split into consecutive
+/// parts of at least [`MIN_PREPARE_PART`] messages, at most one per worker thread, prepared in
+/// parallel and joined in order. All the load of a partition can come from one `distinct_id`, so
+/// one partition's batches must use more than one core.
+async fn process_batch(
+    shared: &Arc<Shared>,
+    mut messages: Vec<Message>,
+    received_ms: i64,
+) -> anyhow::Result<Processed> {
+    let mut parts = Vec::new();
+    for len in part_lens(messages.len(), shared.workers).into_iter().rev() {
+        let part = messages.split_off(messages.len() - len);
+        let worker = shared.clone();
+        parts.push(tokio::task::spawn_blocking(move || {
+            worker.processor.prepare(&part, received_ms)
+        }));
+    }
+    let mut prepared = Vec::with_capacity(parts.len());
+    for part in parts.into_iter().rev() {
+        prepared.push(part.await.context("processing a batch")?);
+    }
+    let worker = shared.clone();
+    tokio::task::spawn_blocking(move || worker.processor.finish(prepared, received_ms))
+        .await
+        .context("processing a batch")
+}
+
+/// Smallest part of a batch prepared on its own thread.
+const MIN_PREPARE_PART: usize = 256;
+
+/// Lengths of the consecutive parts `len` messages split into: as many as `workers` allows with
+/// at least [`MIN_PREPARE_PART`] messages each (one part when the batch is smaller), as even as
+/// possible, in order.
+fn part_lens(len: usize, workers: usize) -> Vec<usize> {
+    let parts = (len / MIN_PREPARE_PART).clamp(1, workers.max(1));
+    (0..parts)
+        .map(|i| len / parts + usize::from(i < len % parts))
+        .collect()
 }
 
 /// Writes rows of one partition, in offset order, as one atomic `INSERT`, retrying with growing
@@ -632,5 +671,16 @@ mod tests {
             delays,
             [100, 200, 400, 800, 1600, 3200, 6400, 10_000, 10_000]
         );
+    }
+
+    #[test]
+    fn batches_split_into_even_parts_of_a_minimum_size() {
+        assert_eq!(part_lens(0, 12), [0]);
+        assert_eq!(part_lens(10, 12), [10]);
+        assert_eq!(part_lens(MIN_PREPARE_PART * 2 - 1, 12), [511]);
+        assert_eq!(part_lens(1030, 12), [258, 258, 257, 257]);
+        assert_eq!(part_lens(20_000, 12).len(), 12);
+        assert_eq!(part_lens(20_000, 12).iter().sum::<usize>(), 20_000);
+        assert_eq!(part_lens(20_000, 0), [20_000]);
     }
 }

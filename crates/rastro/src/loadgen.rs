@@ -275,7 +275,11 @@ pub fn run(options: &Options<'_>) -> anyhow::Result<Report> {
                 (Some(first), Some(last)) => (last - first) as f64 / 1000.0,
                 _ => 0.0,
             };
-            let rate = if span > 0.0 { sent as f64 / span } else { sent as f64 };
+            let rate = if span > 0.0 {
+                sent as f64 / span
+            } else {
+                sent as f64
+            };
             (rate, span)
         }
     };
@@ -390,7 +394,10 @@ mod tests {
             uuid,
             replace,
         );
-        (message.key, serde_json::from_slice(&message.payload).unwrap())
+        (
+            message.key,
+            serde_json::from_slice(&message.payload).unwrap(),
+        )
     }
 
     #[test]
@@ -407,7 +414,10 @@ mod tests {
             let properties = &value["properties"];
             assert_eq!(properties["$rastro_run_id"], "run-7");
             assert_eq!(properties["$rastro_seq"], seq);
-            assert_eq!(properties["$rastro_sent_at"], 1_800_000_000_000 + seq as i64);
+            assert_eq!(
+                properties["$rastro_sent_at"],
+                1_800_000_000_000 + seq as i64
+            );
             assert_eq!(properties["$exception_list"][0]["type"], "Error");
         }
         assert_eq!(uuids.len(), 5);
