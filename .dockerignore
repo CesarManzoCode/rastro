@@ -1,0 +1,6 @@
+# Build context of deploy/rastro.Dockerfile: only Cargo files and crates/ are copied.
+*
+!Cargo.toml
+!Cargo.lock
+!rust-toolchain.toml
+!crates/

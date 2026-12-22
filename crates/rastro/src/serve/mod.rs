@@ -10,7 +10,7 @@
 //! point (D03).
 
 mod batch;
-mod capture;
+pub(crate) mod capture;
 mod config;
 mod counters;
 mod metrics;
