@@ -198,3 +198,12 @@ Formato: una sección por versión; cambios y decisiones en términos del produc
 - Cubetas de los histogramas: `rastro_insert_seconds` de 5 ms a 10 s; `rastro_event_latency_seconds` de 10 ms a 300 s con un borde en 5 s, el p99 de D10.
 - `rastro serve` arranca en el mismo runtime el consumidor, la captura HTTP y las métricas; si cualquiera termina, el proceso sale con error.
 - Pruebas unitarias junto al código: validación del cuerpo por el router con un productor en memoria (evento simple, batch, JSON inválido, evento que no es `$exception`, cuerpo de más de 4 MiB y uno de exactamente 4 MiB, 503 sin ack) y presencia de cada serie de §7.8 en la exposición. Se escribieron en este mini sprint y no se corrieron.
+
+### Scripts de rendimiento, memoria y resiliencia
+
+- `verify/perf.py --mode warm|cold` y `verify/resilience.py` (§9, filas THROUGHPUT, METRICS, MEM, THROUGHPUT-FRIO y RESILIENCE; D10 y D16), con la plomería compartida en `verify/lib/load.py`: corpus `build/perf/corpus.jsonl` unido desde `build/js/events.jsonl` y `build/jvm/events.jsonl` (los construye si faltan), `rastro loadgen --corpus` como proceso hijo, consultas de filas, duplicados por `$rastro_seq`, R y p99 filtradas por `$rastro_run_id` dentro de `properties`, y `METRICS dif` desde la exposición de `/metrics`.
+- `verify/lib/service.py`: `reset_env` y `prepare` aceptan `symbol_cache_bytes` (por omisión, el valor de `scripts/env.py`), que la corrida en frío usa con 0.
+- Decisión de diseño: el pico de RSS del generador sale de `ru_maxrss` de `os.wait4` sobre su propio PID, no de `getrusage(RUSAGE_CHILDREN)`. Por qué: `ru_maxrss` de `RUSAGE_CHILDREN` es el máximo entre todos los hijos esperados, incluidos `scripts/env.py reset` y su `tofu apply`, y podría atribuir al generador la memoria de otro proceso. Se toma además el máximo con el `VmHWM` del generador muestreado cada 2 s.
+- Decisión de diseño: MEM se imprime redondeado hacia arriba en MiB enteros y el umbral Y < 14336 se evalúa sobre ese valor redondeado.
+- `verify/resilience.py` cuenta como reinicio cada `docker restart` o `docker start` que terminó con 0 (el `kill` no suma), así que el plan de §9 da K = 2.
+- La prueba unitaria de estos scripts (consultas SQL para un `run_id`, R, `METRICS dif` desde una exposición de ejemplo, suma de memoria por componente y plan de resiliencia) se escribió en este mini sprint y no se corrió.
