@@ -63,9 +63,16 @@ def require_docker():
         raise Skip("Docker is not reachable (`docker info` failed)")
 
 
-def reset_env():
-    """`scripts/env.py reset`: empty tables and a fresh `rastro` container."""
-    result = subprocess.run([sys.executable, ENV_SCRIPT, "reset"], capture_output=True, text=True)
+def reset_env(symbol_cache_bytes=None):
+    """`scripts/env.py reset`: empty tables and a fresh `rastro` container.
+
+    `symbol_cache_bytes` sets `RASTRO_SYMBOL_CACHE_BYTES` of the recreated container (default of
+    `scripts/env.py` when None).
+    """
+    cmd = [sys.executable, ENV_SCRIPT, "reset"]
+    if symbol_cache_bytes is not None:
+        cmd += ["--symbol-cache-bytes", str(symbol_cache_bytes)]
+    result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode == SKIP_EXIT:
         raise Skip("scripts/env.py reset: Docker is not reachable")
     if result.returncode != 0:
@@ -73,10 +80,10 @@ def reset_env():
         raise Failure(f"scripts/env.py reset exited {result.returncode}: {detail}")
 
 
-def prepare():
+def prepare(symbol_cache_bytes=None):
     """What every service script does first: check Docker, then reset the environment."""
     require_docker()
-    reset_env()
+    reset_env(symbol_cache_bytes)
 
 
 def require_rastro(path=RASTRO):
