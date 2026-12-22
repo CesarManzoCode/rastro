@@ -11,8 +11,8 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use moka::sync::Cache;
@@ -109,17 +109,37 @@ pub fn filename_id(filename: &str) -> String {
     hex
 }
 
-/// A minified JavaScript file with its line ranges precomputed.
+/// Characters between two UTF-16 checkpoints of a non-ASCII minified line.
+const COLUMN_CHECKPOINT_CHARS: usize = 64;
+
+/// A minified JavaScript file with its line ranges and column index precomputed.
+///
+/// Finding the byte of a UTF-16 column takes constant time on an ASCII line and a binary search
+/// plus at most [`COLUMN_CHECKPOINT_CHARS`] characters on any other, instead of a scan from the
+/// start of the line: resolving a frame looks at the text of every mapping before it, and a
+/// minified bundle is often a single long line.
 #[derive(Debug)]
 pub struct MinifiedSource {
     text: String,
     lines: Vec<(usize, usize)>,
+    /// Per line: `None` when it is ASCII (UTF-16 columns are bytes); otherwise
+    /// `(UTF-16 column, byte offset in the line)` at every [`COLUMN_CHECKPOINT_CHARS`]th
+    /// character, starting with `(0, 0)`.
+    columns: Vec<Option<Vec<(usize, usize)>>>,
 }
 
 impl MinifiedSource {
     pub fn new(text: String) -> Self {
         let lines = text::line_spans(&text);
-        MinifiedSource { text, lines }
+        let columns = lines
+            .iter()
+            .map(|&(start, end)| column_checkpoints(&text[start..end]))
+            .collect();
+        MinifiedSource {
+            text,
+            lines,
+            columns,
+        }
     }
 
     /// Line `index` (base 0) without its terminator.
@@ -128,11 +148,54 @@ impl MinifiedSource {
         self.text.get(start..end)
     }
 
+    /// Line `index` (base 0) from UTF-16 column `column` to its end; the same as
+    /// [`text::utf16_tail`] on [`MinifiedSource::line`]. `None` when the line does not exist, the
+    /// column is past its end or falls between the two halves of a surrogate pair.
+    pub fn tail(&self, index: u32, column: u32) -> Option<&str> {
+        let index = usize::try_from(index).ok()?;
+        let &(start, end) = self.lines.get(index)?;
+        let line = self.text.get(start..end)?;
+        let target = usize::try_from(column).ok()?;
+        let from = match self.columns.get(index)? {
+            None => (target <= line.len()).then_some(target)?,
+            Some(points) => {
+                let after = points.partition_point(|&(units, _)| units <= target);
+                let (units, byte) = after.checked_sub(1).map_or((0, 0), |at| points[at]);
+                let rest = u32::try_from(target - units).ok()?;
+                byte + text::utf16_to_byte(&line[byte..], rest)?
+            }
+        };
+        line.get(from..)
+    }
+
     fn approx_bytes(&self) -> usize {
         size_of::<Self>()
             + self.text.capacity()
             + self.lines.capacity() * size_of::<(usize, usize)>()
+            + self.columns.capacity() * size_of::<Option<Vec<(usize, usize)>>>()
+            + self
+                .columns
+                .iter()
+                .flatten()
+                .map(|points| points.capacity() * size_of::<(usize, usize)>())
+                .sum::<usize>()
     }
+}
+
+/// UTF-16 checkpoints of a line; `None` for an ASCII line.
+fn column_checkpoints(line: &str) -> Option<Vec<(usize, usize)>> {
+    if line.is_ascii() {
+        return None;
+    }
+    let mut points = Vec::with_capacity(line.len() / COLUMN_CHECKPOINT_CHARS + 1);
+    let mut units = 0;
+    for (n, (byte, ch)) in line.char_indices().enumerate() {
+        if n % COLUMN_CHECKPOINT_CHARS == 0 {
+            points.push((units, byte));
+        }
+        units += ch.len_utf16();
+    }
+    Some(points)
 }
 
 /// A JS symbol set: the decoded source map and, when present, its minified file.
@@ -141,9 +204,33 @@ pub struct JsSymbols {
     pub map: SourceMap,
     /// `None` when `js/<id>.min.js` is absent; names then come from the map alone.
     pub minified: Option<MinifiedSource>,
+    /// Line spans of each source's `sourcesContent`, by source index, computed on first use.
+    content_lines: Vec<OnceLock<Vec<(usize, usize)>>>,
 }
 
 impl JsSymbols {
+    pub fn new(map: SourceMap, minified: Option<MinifiedSource>) -> Self {
+        let content_lines = map.sources().iter().map(|_| OnceLock::new()).collect();
+        JsSymbols {
+            map,
+            minified,
+            content_lines,
+        }
+    }
+
+    /// Line `line` (base 0) of the `sourcesContent` of source `source_index`, without its
+    /// terminator; the same as [`text::line`] on that content.
+    pub fn source_line(&self, source_index: u32, line: u32) -> Option<&str> {
+        let index = usize::try_from(source_index).ok()?;
+        let content = self.map.sources().get(index)?.content.as_deref()?;
+        let spans = self
+            .content_lines
+            .get(index)?
+            .get_or_init(|| text::line_spans(content));
+        let &(start, end) = spans.get(usize::try_from(line).ok()?)?;
+        content.get(start..end)
+    }
+
     pub fn approx_bytes(&self) -> usize {
         size_of::<Self>()
             + self.map.approx_bytes()
@@ -151,6 +238,17 @@ impl JsSymbols {
                 .minified
                 .as_ref()
                 .map_or(0, MinifiedSource::approx_bytes)
+            + self.content_lines.capacity() * size_of::<OnceLock<Vec<(usize, usize)>>>()
+            + self
+                .map
+                .sources()
+                .iter()
+                .filter_map(|source| source.content.as_deref())
+                .map(|content| {
+                    (content.bytes().filter(|&b| b == b'\n').count() + 1)
+                        * size_of::<(usize, usize)>()
+                })
+                .sum::<usize>()
     }
 }
 
@@ -336,10 +434,7 @@ impl SymbolStore {
                     }),
                     None => None,
                 };
-                Ok(SymbolSet::Js(JsSymbols {
-                    map: decoded.map,
-                    minified,
-                }))
+                Ok(SymbolSet::Js(JsSymbols::new(decoded.map, minified)))
             }
             SymbolKind::Jvm => {
                 let mapping = r8::parse(&bytes).map_err(|error| {
@@ -416,5 +511,31 @@ mod tests {
         ] {
             assert_eq!(SymbolKey::js(id).path(root), None, "{id:?}");
         }
+    }
+
+    #[test]
+    fn minified_tail_agrees_with_a_scan_from_the_line_start() {
+        // ASCII, an astral character before and after a checkpoint, and several terminators.
+        let astral = format!("{}🔥b(c)🔥{}", "a".repeat(100), "é".repeat(150));
+        let text = format!("var a=1;\r\n{astral}\nplain\u{2028}x🔥\r\n");
+        let source = MinifiedSource::new(text.clone());
+        let lines = text::line_spans(&text);
+        for (index, &(start, end)) in lines.iter().enumerate() {
+            let line = &text[start..end];
+            let units = u32::try_from(text::utf16_len(line)).expect("short line");
+            for column in 0..=units + 2 {
+                assert_eq!(
+                    source.tail(index as u32, column),
+                    text::utf16_tail(line, column),
+                    "line {index} column {column}"
+                );
+            }
+        }
+        assert_eq!(source.tail(lines.len() as u32, 0), None);
+        assert_eq!(
+            source.tail(1, 101),
+            None,
+            "between the halves of a surrogate pair"
+        );
     }
 }

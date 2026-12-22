@@ -3,13 +3,18 @@
 
 `up` builds `rastro:local`, pulls missing service images, applies deploy/tofu/ in two steps (the
 services first; the `rastro` container once the `exceptions` topic and the schema exist) and waits
-for every service to answer. `reset` empties `events`, `issues` and `alerts`, deletes the
-notifications file and recreates the `rastro` container so its counters start at zero. `down`
-destroys everything with `tofu destroy`. Exits 77 when Docker is not reachable.
+for every service to answer. `reset` stops the `rastro` container, waits until no insert of it is
+still running, empties `events`, `issues` and `alerts`, deletes every record of the `exceptions`
+topic (up to each partition's high watermark), deletes the notifications file and recreates the
+`rastro` container so its counters start at zero. The topic must be emptied too: with no rows in
+`rastro.events` the consumer starts every partition at its beginning (contract §7.1), and the
+records of earlier runs would be written again. `down` destroys everything with `tofu destroy`.
+Exits 77 when Docker is not reachable.
 """
 
 import argparse
 import base64
+import json
 import os
 import subprocess
 import sys
@@ -48,6 +53,11 @@ RASTRO_TARGET = "docker_container.rastro"
 KAFKA_CONTAINER = "rastro-kafka"
 KAFKA_BOOTSTRAP = "rastro-kafka:29092"
 KAFKA_TOPICS = "/opt/kafka/bin/kafka-topics.sh"
+KAFKA_GET_OFFSETS = "/opt/kafka/bin/kafka-get-offsets.sh"
+KAFKA_DELETE_RECORDS = "/opt/kafka/bin/kafka-delete-records.sh"
+DELETE_RECORDS_FILE = "/tmp/rastro-delete-records.json"
+RASTRO_CONTAINER = "rastro"
+RASTRO_STOP_TIMEOUT_S = 10
 TOPIC = "exceptions"
 TOPIC_PARTITIONS = 12
 TOPIC_MAX_MESSAGE_BYTES = 4194304
@@ -58,6 +68,8 @@ CLICKHOUSE_PASSWORD = "rastro"
 GRAFANA_URL = "http://127.0.0.1:13000"
 METRICS_URL = "http://127.0.0.1:13011/metrics"
 RESET_TABLES = ["rastro.events", "rastro.issues", "rastro.alerts"]
+RUNNING_INSERTS_SQL = ("SELECT count() FROM system.processes "
+                       "WHERE startsWith(query, 'INSERT INTO rastro.events')")
 
 DEFAULT_SYMBOL_CACHE_BYTES = 1073741824
 HEALTH_TIMEOUT_S = 180
@@ -94,6 +106,47 @@ def topic_list_command(container=KAFKA_CONTAINER):
     return ["docker", "exec", container, KAFKA_TOPICS, "--bootstrap-server", KAFKA_BOOTSTRAP, "--list"]
 
 
+def topic_offsets_command(container=KAFKA_CONTAINER):
+    """`docker exec` that prints `exceptions:<partition>:<high watermark>` per partition."""
+    return [
+        "docker", "exec", container, KAFKA_GET_OFFSETS,
+        "--bootstrap-server", KAFKA_BOOTSTRAP,
+        "--topic", TOPIC,
+        "--time", "latest",
+    ]
+
+
+def parse_topic_offsets(text, topic=TOPIC):
+    """`{partition: offset}` from the `topic:partition:offset` lines of kafka-get-offsets.sh."""
+    offsets = {}
+    for line in text.splitlines():
+        name, sep, rest = line.strip().rpartition(":")
+        if not sep:
+            continue
+        found_topic, sep, partition = name.rpartition(":")
+        if sep and found_topic == topic and partition.isdigit() and rest.isdigit():
+            offsets[int(partition)] = int(rest)
+    return offsets
+
+
+def delete_records_json(offsets, topic=TOPIC):
+    """Offset JSON of kafka-delete-records.sh that deletes every record before `offsets`; `None`
+    when no partition has records."""
+    partitions = [{"topic": topic, "partition": p, "offset": o}
+                  for p, o in sorted(offsets.items()) if o > 0]
+    if not partitions:
+        return None
+    return json.dumps({"partitions": partitions, "version": 1})
+
+
+def delete_records_command(container=KAFKA_CONTAINER):
+    """`docker exec -i` that writes stdin to a file in the container and deletes the records it
+    lists."""
+    script = (f"cat > {DELETE_RECORDS_FILE} && {KAFKA_DELETE_RECORDS} "
+              f"--bootstrap-server {KAFKA_BOOTSTRAP} --offset-json-file {DELETE_RECORDS_FILE}")
+    return ["docker", "exec", "-i", container, "sh", "-c", script]
+
+
 def tofu_vars(repo_root, symbol_cache_bytes=DEFAULT_SYMBOL_CACHE_BYTES):
     """`-var` arguments of deploy/tofu/ (variables.tf)."""
     if not os.path.isabs(repo_root):
@@ -127,9 +180,9 @@ def truncate_statements(tables=RESET_TABLES):
 # Side effects.
 
 
-def run(cmd, env=None, check=True):
+def run(cmd, env=None, check=True, stdin_text=None):
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env, input=stdin_text)
     except FileNotFoundError as e:
         raise EnvError(f"`{cmd[0]}` not found: {e}") from e
     if check and result.returncode != 0:
@@ -184,8 +237,11 @@ def http(url, data=None, auth=None, timeout=10):
 
 
 def clickhouse(statement):
+    """Runs `statement` and returns the body of the answer."""
     try:
-        http(CLICKHOUSE_URL + "/", data=statement.encode(), auth=(CLICKHOUSE_USER, CLICKHOUSE_PASSWORD), timeout=60)
+        _, body = http(CLICKHOUSE_URL + "/", data=statement.encode(), auth=(CLICKHOUSE_USER, CLICKHOUSE_PASSWORD),
+                       timeout=60)
+        return body
     except urllib.error.HTTPError as e:
         detail = e.read().decode("utf-8", "replace").strip()
         raise EnvError(f"ClickHouse rejected `{statement.splitlines()[0]}`: {detail}") from e
@@ -225,6 +281,31 @@ def metrics_ready():
     return status == 200
 
 
+def no_running_inserts():
+    return clickhouse(RUNNING_INSERTS_SQL).strip() == "0"
+
+
+def stop_rastro():
+    """Stops the `rastro` container, if there is one, so nothing writes while the tables and
+    the topic are emptied."""
+    result = run(["docker", "stop", "--time", str(RASTRO_STOP_TIMEOUT_S), RASTRO_CONTAINER], check=False)
+    if result.returncode == 0:
+        log(f"{RASTRO_CONTAINER} stopped")
+
+
+def empty_topic():
+    """Deletes every record of the topic, up to each partition's high watermark."""
+    offsets = parse_topic_offsets(run(topic_offsets_command()).stdout)
+    if not offsets:
+        raise EnvError(f"no offsets read for topic {TOPIC}")
+    payload = delete_records_json(offsets)
+    if payload is None:
+        log(f"topic {TOPIC} already empty")
+        return
+    run(delete_records_command(), stdin_text=payload)
+    log(f"topic {TOPIC} emptied ({sum(offsets.values())} records)")
+
+
 def ensure_mount_dirs():
     for d in (SYMBOLS_DIR, NOTIFY_DIR):
         os.makedirs(d, exist_ok=True)
@@ -253,8 +334,11 @@ def cmd_up(args):
 
 def cmd_reset(args):
     ensure_mount_dirs()
+    stop_rastro()
+    wait_for("no running insert into rastro.events", no_running_inserts)
     for statement in truncate_statements():
         clickhouse(statement)
+    empty_topic()
     if os.path.exists(NOTIFY_FILE):
         os.remove(NOTIFY_FILE)
     tofu(tofu_command("apply", ROOT, args.symbol_cache_bytes, replace=[RASTRO_TARGET]))

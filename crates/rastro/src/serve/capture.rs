@@ -46,19 +46,19 @@ pub struct Record {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BodyError {
     /// The body is not JSON.
-    NotJson,
+    InvalidJson,
     /// `/batch/` without a `batch` list.
-    NotBatch,
+    MissingBatch,
     /// An event is not an object with `event` equal to `$exception`.
-    NotException,
+    NonException,
 }
 
 impl BodyError {
     fn message(self) -> &'static str {
         match self {
-            BodyError::NotJson => "the body is not JSON",
-            BodyError::NotBatch => "the body has no batch list",
-            BodyError::NotException => "an event is not $exception",
+            BodyError::InvalidJson => "the body is not JSON",
+            BodyError::MissingBatch => "the body has no batch list",
+            BodyError::NonException => "an event is not $exception",
         }
     }
 }
@@ -160,18 +160,18 @@ impl Producer for KafkaProducer {
 
 /// The event of `POST /i/v0/e/`.
 pub fn single_event(body: &[u8]) -> Result<Vec<Record>, BodyError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| BodyError::NotJson)?;
+    let value: Value = serde_json::from_slice(body).map_err(|_| BodyError::InvalidJson)?;
     Ok(vec![record(value)?])
 }
 
 /// The events of `POST /batch/`, in order. An empty list is valid and publishes nothing.
 pub fn batch_events(body: &[u8]) -> Result<Vec<Record>, BodyError> {
-    let value: Value = serde_json::from_slice(body).map_err(|_| BodyError::NotJson)?;
+    let value: Value = serde_json::from_slice(body).map_err(|_| BodyError::InvalidJson)?;
     let Value::Object(mut envelope) = value else {
-        return Err(BodyError::NotBatch);
+        return Err(BodyError::MissingBatch);
     };
     let Some(Value::Array(events)) = envelope.remove("batch") else {
-        return Err(BodyError::NotBatch);
+        return Err(BodyError::MissingBatch);
     };
     events.into_iter().map(record).collect()
 }
@@ -180,27 +180,30 @@ pub fn batch_events(body: &[u8]) -> Result<Vec<Record>, BodyError> {
 /// it.
 fn record(value: Value) -> Result<Record, BodyError> {
     let Value::Object(mut event) = value else {
-        return Err(BodyError::NotException);
+        return Err(BodyError::NonException);
     };
     if event.get("event").and_then(Value::as_str) != Some("$exception") {
-        return Err(BodyError::NotException);
+        return Err(BodyError::NonException);
     }
     if event.get("uuid").is_none_or(Value::is_null) {
         event.insert("uuid".to_owned(), Value::String(Uuid::new_v4().to_string()));
     }
     let key = distinct_id(&event);
-    let payload = serde_json::to_vec(&event).map_err(|_| BodyError::NotJson)?;
+    let payload = serde_json::to_vec(&event).map_err(|_| BodyError::InvalidJson)?;
     Ok(Record { key, payload })
 }
 
 /// `distinct_id` at the root or in `properties` (§3), as text.
 pub(crate) fn distinct_id(event: &Map<String, Value>) -> Option<String> {
-    let value = event.get("distinct_id").filter(|v| !v.is_null()).or_else(|| {
-        event
-            .get("properties")
-            .and_then(|p| p.get("distinct_id"))
-            .filter(|v| !v.is_null())
-    })?;
+    let value = event
+        .get("distinct_id")
+        .filter(|v| !v.is_null())
+        .or_else(|| {
+            event
+                .get("properties")
+                .and_then(|p| p.get("distinct_id"))
+                .filter(|v| !v.is_null())
+        })?;
     match value {
         Value::String(text) => Some(text.clone()),
         Value::Number(_) | Value::Bool(_) => Some(value.to_string()),
@@ -368,7 +371,10 @@ mod tests {
         assert_eq!(key.as_deref(), Some("user-1"));
         let uuid = event["uuid"].as_str().unwrap();
         assert_eq!(Uuid::parse_str(uuid).unwrap().get_version_num(), 4);
-        assert_eq!(event["properties"]["$exception_list"][0]["type"], "TypeError");
+        assert_eq!(
+            event["properties"]["$exception_list"][0]["type"],
+            "TypeError"
+        );
     }
 
     #[tokio::test]
@@ -442,9 +448,12 @@ mod tests {
 
     #[test]
     fn body_validation_without_http() {
-        assert_eq!(single_event(b"[]"), Err(BodyError::NotException));
-        assert_eq!(single_event(b""), Err(BodyError::NotJson));
-        assert_eq!(batch_events(br#"{"batch":{}}"#), Err(BodyError::NotBatch));
+        assert_eq!(single_event(b"[]"), Err(BodyError::NonException));
+        assert_eq!(single_event(b""), Err(BodyError::InvalidJson));
+        assert_eq!(
+            batch_events(br#"{"batch":{}}"#),
+            Err(BodyError::MissingBatch)
+        );
         assert_eq!(batch_events(br#"{"batch":[]}"#), Ok(Vec::new()));
         let records = single_event(br#"{"event":"$exception","distinct_id":42}"#).unwrap();
         assert_eq!(records[0].key.as_deref(), Some("42"));

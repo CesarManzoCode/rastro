@@ -7,7 +7,7 @@
 //! partition produced them. Alerts are therefore at least once (§7.4): a batch reprocessed after a
 //! restart can fire its alert again.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::sync::{Mutex, MutexGuard};
 
 use rastro_core::alerts::Notification;
@@ -50,6 +50,17 @@ pub struct Processed {
     pub sent_at_ms: Vec<i64>,
 }
 
+/// The per-event work of part of a batch, before it is joined (see [`Processor::prepare`]).
+#[derive(Debug, Default)]
+pub struct Prepared {
+    /// One row per message, in the order of the messages.
+    rows: Vec<EventRow>,
+    /// The issue row of the first `ok` event of each issue in this part, in order.
+    candidates: Vec<IssueRow>,
+    frames: FrameCounts,
+    sent_at_ms: Vec<i64>,
+}
+
 impl Processor {
     /// A processor that sends the detector's outputs to `publish`.
     pub fn new(
@@ -69,14 +80,21 @@ impl Processor {
 
     /// Processes the messages of one batch, received at `received_ms` (Unix ms). Every message
     /// gives exactly one row, `ok` or `dead` (§7.3), in the same order; a dead message never
-    /// stops the batch.
+    /// stops the batch. The same as [`Processor::finish`] of one [`Processor::prepare`].
+    #[cfg(test)]
     pub fn process(&self, messages: &[Message], received_ms: i64) -> Processed {
-        let mut processed = Processed {
+        self.finish(vec![self.prepare(messages, received_ms)], received_ms)
+    }
+
+    /// The per-event work of consecutive messages of a batch (validate, symbolicate, group and
+    /// build rows), which needs no lock but the symbol cache's: the parts of one batch can be
+    /// prepared on several threads and joined, in message order, by [`Processor::finish`].
+    pub fn prepare(&self, messages: &[Message], received_ms: i64) -> Prepared {
+        let mut prepared = Prepared {
             rows: Vec::with_capacity(messages.len()),
-            ..Processed::default()
+            ..Prepared::default()
         };
-        let mut candidates: HashMap<Uuid, IssueRow> = HashMap::new();
-        let mut candidate_order = Vec::new();
+        let mut seen = HashSet::new();
         for message in messages {
             let (partition, offset) = (message.partition, message.offset);
             let dead =
@@ -87,31 +105,47 @@ impl Processor {
                     Err(_) => dead(DeadReason::CorruptSymbolSet),
                     Ok(()) => {
                         let grouping = group_event(&event, &self.rules);
-                        count_frames(&event, &mut processed.frames);
-                        processed.sent_at_ms.extend(sent_at_ms(&event));
-                        if !candidates.contains_key(&grouping.issue_id) {
-                            let issue = issue_row(
+                        count_frames(&event, &mut prepared.frames);
+                        prepared.sent_at_ms.extend(sent_at_ms(&event));
+                        if seen.insert(grouping.issue_id) {
+                            prepared.candidates.push(issue_row(
                                 &event,
                                 &grouping,
                                 received_ms,
                                 issue_version(received_ms),
-                            );
-                            candidates.insert(grouping.issue_id, issue);
-                            candidate_order.push(grouping.issue_id);
+                            ));
                         }
                         ok_event_row(&event, &grouping, received_ms, partition, offset)
                     }
                 },
             };
-            processed.rows.push(row);
+            prepared.rows.push(row);
+        }
+        prepared
+    }
+
+    /// Joins the prepared parts of one batch, in message order: keeps the issues this process
+    /// sees for the first time (the first sighting in the batch wins) and counts every `ok` row
+    /// in the spike detector at `received_ms`.
+    pub fn finish(&self, parts: Vec<Prepared>, received_ms: i64) -> Processed {
+        let mut processed = Processed {
+            rows: Vec::with_capacity(parts.iter().map(|part| part.rows.len()).sum()),
+            ..Processed::default()
+        };
+        let mut candidates = Vec::new();
+        for part in parts {
+            processed.rows.extend(part.rows);
+            for (lang, outcome, count) in part.frames {
+                add_frames(&mut processed.frames, lang, &outcome, count);
+            }
+            processed.sent_at_ms.extend(part.sent_at_ms);
+            candidates.extend(part.candidates);
         }
 
         {
             let mut known = lock(&self.known_issues);
-            for issue_id in candidate_order {
-                if known.insert(issue_id)
-                    && let Some(issue) = candidates.remove(&issue_id)
-                {
+            for issue in candidates {
+                if known.insert(issue.issue_id) {
                     processed.issues.push(issue);
                 }
             }
@@ -188,14 +222,19 @@ fn count_frames(event: &ExceptionEvent, counts: &mut FrameCounts) {
             } else {
                 frame.resolve_failure.as_deref().unwrap_or("unresolved")
             };
-            match counts
-                .iter_mut()
-                .find(|(l, o, _)| *l == lang && o == outcome)
-            {
-                Some((_, _, count)) => *count += 1,
-                None => counts.push((lang, outcome.to_owned(), 1)),
-            }
+            add_frames(counts, lang, outcome, 1);
         }
+    }
+}
+
+/// Adds `count` frames of `lang` and `outcome` to `counts`.
+fn add_frames(counts: &mut FrameCounts, lang: &'static str, outcome: &str, count: u64) {
+    match counts
+        .iter_mut()
+        .find(|(l, o, _)| *l == lang && o == outcome)
+    {
+        Some((_, _, total)) => *total += count,
+        None => counts.push((lang, outcome.to_owned(), count)),
     }
 }
 
