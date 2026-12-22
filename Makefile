@@ -1,6 +1,6 @@
 # Single check entry point: format, types (clippy), tests and crate boundaries.
 # Rust steps are skipped until the Cargo workspace exists.
-.PHONY: check fetch
+.PHONY: check fetch env-up env-down
 
 FORBIDDEN_CORE_DEPS := tokio|rdkafka|rdkafka-sys|clickhouse|axum|hyper|reqwest|prometheus-client
 
@@ -16,3 +16,10 @@ check:
 # Pinned external inputs (suites, tools, Node dependencies) into .cache/.
 fetch:
 	python3 scripts/fetch.py
+
+# Local environment of contract §8 (Docker, OpenTofu, Prometheus, Grafana).
+env-up:
+	python3 scripts/env.py up
+
+env-down:
+	python3 scripts/env.py down

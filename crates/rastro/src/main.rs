@@ -1,6 +1,7 @@
 //! `rastro` binary: the stable command-line interface used by the verification scripts.
 
 mod clickhouse;
+mod loadgen;
 mod serve;
 
 use std::io::{self, BufRead, BufWriter, Write};
@@ -25,10 +26,6 @@ struct Cli {
 }
 
 #[derive(Debug, Subcommand)]
-#[allow(
-    dead_code,
-    reason = "arguments are read once each subcommand is implemented"
-)]
 enum Command {
     /// Symbolicate a JSONL stream of events from stdin to stdout.
     Symbolicate {
@@ -70,10 +67,6 @@ enum Command {
 }
 
 #[derive(Debug, clap::Args)]
-#[allow(
-    dead_code,
-    reason = "arguments are read once each subcommand is implemented"
-)]
 struct LoadgenArgs {
     /// Kafka bootstrap brokers.
     #[arg(long, value_name = "B")]
@@ -106,19 +99,6 @@ struct LoadgenArgs {
     duration: Option<u64>,
 }
 
-impl Command {
-    fn name(&self) -> &'static str {
-        match self {
-            Command::Symbolicate { .. } => "symbolicate",
-            Command::Group { .. } => "group",
-            Command::Spikes { .. } => "spikes",
-            Command::Ecma426 { .. } => "ecma426",
-            Command::Serve => "serve",
-            Command::Loadgen(_) => "loadgen",
-        }
-    }
-}
-
 fn main() -> anyhow::Result<ExitCode> {
     let cli = Cli::parse();
     match &cli.command {
@@ -131,8 +111,40 @@ fn main() -> anyhow::Result<ExitCode> {
         Command::Group { symbols, rules } => group(symbols, rules),
         Command::Spikes { config } => spikes(config),
         Command::Serve => serve::serve(),
-        other => bail!("`rastro {}` is not implemented yet", other.name()),
+        Command::Loadgen(args) => run_loadgen(args),
     }
+}
+
+/// Runs the load generator (§7.7) and writes its JSON report. Exits 1 when a delivery failed.
+fn run_loadgen(args: &LoadgenArgs) -> anyhow::Result<ExitCode> {
+    let (source, mode) = match (&args.file, &args.corpus, args.rate, args.duration) {
+        (Some(file), None, None, None) => (file, loadgen::Mode::File),
+        (None, Some(corpus), Some(rate), Some(duration_s)) => {
+            (corpus, loadgen::Mode::Corpus { rate, duration_s })
+        }
+        _ => bail!("use either --file F, or --corpus F with --rate R and --duration S"),
+    };
+    let report = loadgen::run(&loadgen::Options {
+        brokers: &args.brokers,
+        topic: &args.topic,
+        run_id: &args.run_id,
+        source,
+        mode,
+    })?;
+    if let Some(dir) = args.report.parent().filter(|d| !d.as_os_str().is_empty()) {
+        std::fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    std::fs::write(&args.report, format!("{:#}\n", report.to_json()))
+        .with_context(|| format!("writing {}", args.report.display()))?;
+    println!(
+        "loadgen: run_id={} acked={} failed={}",
+        report.run_id, report.acked, report.failed
+    );
+    Ok(if report.failed == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
 }
 
 /// Runs the conformance suite, prints the summary line and writes the §9 report.

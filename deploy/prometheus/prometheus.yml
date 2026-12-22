@@ -1,0 +1,9 @@
+# Prometheus of the local environment (contract §8, D14): scrapes rastro's /metrics every 5 s.
+global:
+  scrape_interval: 5s
+  evaluation_interval: 5s
+
+scrape_configs:
+  - job_name: rastro
+    static_configs:
+      - targets: ["rastro:13011"]

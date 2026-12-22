@@ -194,7 +194,7 @@ fn record(value: Value) -> Result<Record, BodyError> {
 }
 
 /// `distinct_id` at the root or in `properties` (§3), as text.
-fn distinct_id(event: &Map<String, Value>) -> Option<String> {
+pub(crate) fn distinct_id(event: &Map<String, Value>) -> Option<String> {
     let value = event.get("distinct_id").filter(|v| !v.is_null()).or_else(|| {
         event
             .get("properties")

@@ -11,6 +11,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 import urllib.request
 
@@ -28,6 +29,27 @@ R8_SHA256 = "4707833a0187bc2715a0f7da0193954a27e411bfdf2f4ebdd320d35fdb630a35"
 R8_JAR = os.path.join(TOOLS, f"r8-{R8_VERSION}.jar")
 
 JS_FIXTURES = os.path.join(ROOT, "fixtures", "js")
+
+TOFU_VERSION = "1.13.11"
+TOFU_TARBALL = f"tofu_{TOFU_VERSION}_linux_amd64.tar.gz"
+TOFU_URL = f"https://github.com/opentofu/opentofu/releases/download/v{TOFU_VERSION}/{TOFU_TARBALL}"
+TOFU_SHA256 = "a1a6709a90d0e83a8ad8108df9a1aeec7e9d33127670e5a4ccbe244125a79e44"
+TOFU_DIR = os.path.join(TOOLS, "tofu")
+TOFU = os.path.join(TOFU_DIR, "tofu")
+TOFU_PLUGIN_CACHE = os.path.join(CACHE, "tofu-plugins")
+TOFU_MODULE = os.path.join(ROOT, "deploy", "tofu")
+
+# Service images of contract §8 and the build and run images of deploy/rastro.Dockerfile.
+SERVICE_IMAGES = [
+    "apache/kafka:4.4.0",
+    "clickhouse/clickhouse-server:26.8.58.3",
+    "prom/prometheus:v3.16.0",
+    "grafana/grafana:13.2.7",
+]
+BUILD_IMAGES = [
+    "rust:1.98.1-slim-trixie",
+    "debian:trixie-20261123-slim",
+]
 
 DOWNLOAD_ATTEMPTS = 3
 
@@ -133,11 +155,71 @@ def fetch_node_deps():
     run(["npm", "ci", "--ignore-scripts"], cwd=JS_FIXTURES)
 
 
-# Steps in order. k2-04 adds OpenTofu with its provider and the Docker images here.
+def fetch_tofu():
+    """OpenTofu's release tarball (sha256 of D13), unpacked into .cache/tools/tofu/."""
+    tarball = os.path.join(TOOLS, TOFU_TARBALL)
+    download(TOFU_URL, tarball, TOFU_SHA256)
+    if os.path.isfile(TOFU) and tofu_version() == TOFU_VERSION:
+        log(f"OpenTofu {TOFU_VERSION} already unpacked")
+        return
+    if os.path.exists(TOFU_DIR):
+        shutil.rmtree(TOFU_DIR)
+    os.makedirs(TOFU_DIR)
+    with tarfile.open(tarball) as archive:
+        archive.extractall(TOFU_DIR, filter="data")
+    if not os.path.isfile(TOFU):
+        raise FetchError(f"{TOFU_TARBALL} has no `tofu` binary")
+    os.chmod(TOFU, 0o755)
+    version = tofu_version()
+    if version != TOFU_VERSION:
+        raise FetchError(f"unpacked OpenTofu reports {version!r}, expected {TOFU_VERSION}")
+    log(f"OpenTofu {TOFU_VERSION} in {os.path.relpath(TOFU_DIR, ROOT)}")
+
+
+def tofu_version():
+    """The version `tofu version` reports, or None when it does not run."""
+    try:
+        out = run([TOFU, "version"])
+    except FetchError:
+        return None
+    first = out.splitlines()[0] if out else ""
+    return first.removeprefix("OpenTofu v").strip() or None
+
+
+def tofu_init():
+    """`tofu init` of deploy/tofu/ (kreuzwerker/docker as pinned in .terraform.lock.hcl), with the
+    provider kept in .cache/tofu-plugins/."""
+    os.makedirs(TOFU_PLUGIN_CACHE, exist_ok=True)
+    env = dict(os.environ, TF_PLUGIN_CACHE_DIR=TOFU_PLUGIN_CACHE, TF_IN_AUTOMATION="1")
+    cmd = [TOFU, f"-chdir={TOFU_MODULE}", "init", "-input=false", "-no-color"]
+    log("tofu init in deploy/tofu/")
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    except FileNotFoundError as e:
+        raise FetchError(f"`{TOFU}` not found: {e}") from e
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip()
+        raise FetchError(f"tofu init exited {result.returncode}: {detail}")
+
+
+def fetch_images():
+    """`docker pull` of every image the environment and the rastro image need."""
+    for image in SERVICE_IMAGES + BUILD_IMAGES:
+        if subprocess.run(["docker", "image", "inspect", image], capture_output=True).returncode == 0:
+            log(f"image {image} already present")
+            continue
+        log(f"docker pull {image}")
+        run(["docker", "pull", "--quiet", image])
+
+
+# Steps in order.
 STEPS = [
     ("tc39/source-map-tests", fetch_suite),
     (f"R8 {R8_VERSION}", fetch_r8),
     ("Node dependencies", fetch_node_deps),
+    (f"OpenTofu {TOFU_VERSION}", fetch_tofu),
+    ("OpenTofu providers", tofu_init),
+    ("Docker images", fetch_images),
 ]
 
 
